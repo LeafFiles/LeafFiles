@@ -6,6 +6,7 @@ struct SavedBrowserTab: Codable {
     var category: String?
     var sort: String
     var ascending: Bool
+    var foldersFirst: Bool?
     var layout: String
     var query: String
     var hidden: Bool?
@@ -18,6 +19,7 @@ struct SavedBrowserTab: Codable {
     @MainActor init(model: BrowserModel) {
         sort = model.sortField.rawValue
         ascending = model.sortAscendingFlag
+        foldersFirst = model.foldersFirst
         layout = model.layout.rawValue
         query = model.isSearching ? model.searchQuery : ""
         hidden = model.showHidden
@@ -39,6 +41,7 @@ struct SavedBrowserTab: Codable {
 
     @MainActor func apply(to model: BrowserModel) {
         model.showHidden = hidden ?? model.showHidden
+        if let foldersFirst { model.foldersFirst = foldersFirst }
         model.sortField = SortField(rawValue: sort) ?? .name
         model.sortAscendingFlag = ascending
         model.layout = ViewLayout(rawValue: layout) ?? .details

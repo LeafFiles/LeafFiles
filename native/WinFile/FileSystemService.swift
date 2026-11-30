@@ -124,9 +124,9 @@ enum FileSystemService {
 
     // MARK: - 排序
 
-    static func sort(_ items: [FileItem], field: SortField, ascending: Bool) -> [FileItem] {
+    static func sort(_ items: [FileItem], field: SortField, ascending: Bool, foldersFirst: Bool = true) -> [FileItem] {
         items.sorted { lhs, rhs in
-            if lhs.isContainer != rhs.isContainer { return lhs.isContainer }
+            if foldersFirst && lhs.isContainer != rhs.isContainer { return lhs.isContainer }
             let result: ComparisonResult
             switch field {
             case .name:

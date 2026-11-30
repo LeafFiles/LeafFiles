@@ -165,6 +165,29 @@ struct MainView: View {
         // 读取刷新令牌建立观察依赖：当前模型变化时这一层才会重绘（含窗口标题）
         let _ = reader.refreshToken
         return splitLayout
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if tabManager.showsShelfGuide {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: "tray").foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L("shelf.guide.title", "用文件中转区暂存文件")).font(.headline)
+                            Text(L("shelf.guide.body", "右键文件，选择「加入文件中转区」。从侧栏打开中转区，就能一起复制、移动或分享。"))
+                                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Button(L("shelf.guide.open", "打开中转区")) {
+                            tabManager.showsShelfGuide = false
+                            tabManager.isShowingSettings = false
+                            model.selectSidebarDestination(.fileShelf)
+                        }
+                        Button(L("shelf.guide.dismiss", "知道了")) { tabManager.showsShelfGuide = false }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(.regularMaterial)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("shelf.guide")
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onChange(of: tabManager.activeID) { _ in syncSplitSelection() }
             .onChange(of: tabs.map(\.id)) { _ in reconcileSplitTabs() }
@@ -555,6 +578,9 @@ struct MainView: View {
                                 else { Text(field.localizedTitle) }
                             }
                         }
+                        Divider()
+                        Toggle(L("sort.foldersFirst", "文件夹优先"), isOn: Binding(
+                            get: { model.foldersFirst }, set: { model.sortByUser(foldersFirst: $0) }))
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.up.arrow.down")

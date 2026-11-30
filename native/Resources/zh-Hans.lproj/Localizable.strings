@@ -1473,3 +1473,9 @@
 "shelf.noDestination" = "在 LeafFiles 中打开目标文件夹";
 "shelf.copyHere" = "复制到目标";
 "shelf.moveHere" = "移动到目标";
+
+"sort.foldersFirst" = "文件夹优先";
+"shelf.guide.title" = "用文件中转区暂存文件";
+"shelf.guide.body" = "把文件拖到屏幕边缘的把手，再从侧栏打开「文件中转区」一起复制、移动或分享。想从屏幕顶部使用，可在「设置 → 文件中转区」选择「刘海中转站」。";
+"shelf.guide.open" = "打开中转区";
+"shelf.guide.dismiss" = "知道了";

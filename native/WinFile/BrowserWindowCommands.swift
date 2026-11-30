@@ -162,6 +162,10 @@ final class BrowserWindowCommands: ObservableObject {
     }
 
     private func refresh() {
+        if let window = NSApp.keyWindow, window.isVisible, let owner = manager(for: window),
+           !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+            owner.presentShelfGuideIfNeeded()
+        }
         let next = manager
         guard observedManager !== next else { return }
         observedManager = next

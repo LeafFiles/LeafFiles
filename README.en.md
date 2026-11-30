@@ -46,7 +46,14 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 As of October 26, 2026, the recent fixes have passed regression checks, with no obvious issues found in local use. LeafFiles will stay focused on browsing, organizing and managing files. Future work will prioritize interface improvements, performance and bug fixes; unrelated features are outside the project’s scope. Please report any issues on [GitHub](https://github.com/LeafFiles/LeafFiles/issues).
 
-## What’s new in v2.8.0
+## What’s new in v2.8.1
+
+- To see the most recently modified items at the top, turn off **Folders First** in the sort menu, choose **Date Modified**, and switch to descending order. Folders First is on by default.
+- The first time you open this version, the main window shows how to collect files in File Shelf. Choose **Open File Shelf** to try it or **Got It** to dismiss. The guide appears once across windows and restarts.
+
+See the [v2.8.1 release notes](docs/releases/v2.8.1.md).
+
+### v2.8.0 update
 
 - Collect files in the File Shelf side drawer or at the top of the screen, then copy, move or share them.
 - Search plain-text contents with highlighted matches and add multiple results to the shelf.

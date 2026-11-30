@@ -65,7 +65,7 @@ struct AdvancedSearchSheet: View {
         (kind == "folders" || ((minimum.isEmpty || bytes(minimum) != nil) && (maximum.isEmpty || bytes(maximum) != nil)))
             && request.isValid
     }
-    private var results: [FileItem] { FileSystemService.sort(search.report.items, field: sortField, ascending: ascending) }
+    private var results: [FileItem] { FileSystemService.sort(search.report.items, field: sortField, ascending: ascending, foldersFirst: model.foldersFirst) }
     private var changed: Bool { search.request != nil && search.request != request }
 
     var body: some View {

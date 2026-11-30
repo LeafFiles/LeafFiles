@@ -360,6 +360,16 @@ enum NativeTestSuite {
         let suite = "local.leaffiles.tests.shelf.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { return }
         defer { defaults.removePersistentDomain(forName: suite) }
+        let firstWindow = TabManager(engine: FSEngine(), startDirectory: nil)
+        let secondWindow = TabManager(engine: FSEngine(), startDirectory: nil)
+        firstWindow.presentShelfGuideIfNeeded(defaults: defaults)
+        secondWindow.presentShelfGuideIfNeeded(defaults: defaults)
+        check("中转区指引只显示在第一个窗口", firstWindow.showsShelfGuide && !secondWindow.showsShelfGuide)
+        firstWindow.showsShelfGuide = false
+        firstWindow.presentShelfGuideIfNeeded(defaults: defaults)
+        let reopened = TabManager(engine: FSEngine(), startDirectory: nil)
+        reopened.presentShelfGuideIfNeeded(defaults: UserDefaults(suiteName: suite)!)
+        check("关闭指引并重新打开后不会再显示", !firstWindow.showsShelfGuide && !reopened.showsShelfGuide)
         let source = sandbox.appendingPathComponent("shelf-original.txt")
         let moved = sandbox.appendingPathComponent("shelf-moved.txt")
         let destination = sandbox.appendingPathComponent("shelf-target", isDirectory: true)
@@ -6264,6 +6274,10 @@ enum NativeTestSuite {
     static func testSorting(_ sandbox: URL) throws {
         print("\n[排序]")
         let fm = FileManager.default
+        let preferences = UserDefaults.standard
+        let previous = preferences.object(forKey: BrowserModel.foldersFirstKey)
+        defer { preferences.set(previous, forKey: BrowserModel.foldersFirstKey) }
+        preferences.removeObject(forKey: BrowserModel.foldersFirstKey)
         let dir = sandbox.appendingPathComponent("排序测试")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         // 刻意造出：名称顺序与大小、日期顺序都不一致
@@ -6274,6 +6288,10 @@ enum NativeTestSuite {
         }
         try fm.createDirectory(at: dir.appendingPathComponent("zzz-文件夹"), withIntermediateDirectories: true)
 
+        for (name, seconds) in [("aaa.txt", 400), ("zzz-文件夹", 300), ("bbb.txt", 200), ("ccc.txt", 100)] {
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(seconds))],
+                                 ofItemAtPath: dir.appendingPathComponent(name).path)
+        }
         let model = BrowserModel(engine: FSEngine(), startDirectory: dir)
         model.selectFolder(dir)
         waitFor { !model.items.isEmpty }
@@ -6304,6 +6322,28 @@ enum NativeTestSuite {
         model.sortField = .modified
         let byDate = model.items.map(\.name)
         check("按修改日期排序项目数不变", byDate.count == names.count, "\(byDate.count)")
+
+        model.sortByUser(field: .modified, ascending: false, foldersFirst: false)
+        let mixed = ["aaa.txt", "zzz-文件夹", "bbb.txt", "ccc.txt"]
+        check("按修改日期混排，最新下载排在旧文件夹前", model.items.map(\.name) == mixed)
+        model.sortByUser(ascending: true)
+        check("混排可切换升序", model.items.map(\.name) == Array(mixed.reversed()))
+        model.reload()
+        waitFor { !model.isBusy && model.items.count == mixed.count }
+        check("刷新后保留混排", model.items.map(\.name) == Array(mixed.reversed()))
+        let saved = SavedBrowserTab(model: model)
+        model.sortByUser(foldersFirst: true)
+        check("重新勾选后恢复文件夹优先", model.items.first?.isContainer == true)
+        let reopened = BrowserModel(engine: FSEngine(), startDirectory: nil)
+        saved.apply(to: reopened)
+        waitFor { !reopened.isBusy && reopened.items.count == mixed.count }
+        check("重开标签恢复其混排设置", !reopened.foldersFirst && reopened.items.map(\.name) == Array(mixed.reversed()))
+        var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as! [String: Any]
+        old.removeValue(forKey: "foldersFirst")
+        let legacy = try JSONDecoder().decode(SavedBrowserTab.self, from: JSONSerialization.data(withJSONObject: old))
+        let migrated = BrowserModel(engine: FSEngine(), startDirectory: nil)
+        legacy.apply(to: migrated)
+        check("旧版本会话可读取并保留默认的文件夹优先", migrated.foldersFirst)
 
         model.sortField = .type
         let byType = model.items.map(\.name)

@@ -58,6 +58,14 @@ final class TabManager: ObservableObject {
     @Published private(set) var activeID: UUID?
     /// Window-local settings page; browsing tabs and split state remain intact.
     @Published var isShowingSettings = false
+    @Published var showsShelfGuide = false
+
+    func presentShelfGuideIfNeeded(defaults: UserDefaults = .standard) {
+        let key = "FileShelf.HasShownGuide"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        showsShelfGuide = true
+    }
     private var additionalVisibleIDs: Set<UUID> = []
 
     func setAdditionalVisibleTabs(_ ids: Set<UUID>) {

@@ -337,6 +337,13 @@ struct FileTableView: View {
         })
         descending.state = model.sortAscendingFlag ? .off : .on
         sortMenu.addItem(descending)
+        sortMenu.addItem(.separator())
+        let foldersFirst = ClosureMenuItem(title: L("sort.foldersFirst", "文件夹优先"), closure: { [weak model] in
+            guard let model else { return }
+            model.sortByUser(foldersFirst: !model.foldersFirst)
+        })
+        foldersFirst.state = model.foldersFirst ? .on : .off
+        sortMenu.addItem(foldersFirst)
         sortItem.submenu = sortMenu
         menu.addItem(sortItem)
 

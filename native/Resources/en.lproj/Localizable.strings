@@ -1455,3 +1455,9 @@
 "shelf.noDestination" = "Open a destination folder in LeafFiles";
 "shelf.copyHere" = "Copy to Destination";
 "shelf.moveHere" = "Move to Destination";
+
+"sort.foldersFirst" = "Folders First";
+"shelf.guide.title" = "Collect files in File Shelf";
+"shelf.guide.body" = "Drag files onto the screen-edge handle. Open File Shelf in the sidebar to copy, move or share them together. To use the top edge instead, choose Notch Shelf in Settings → File Shelf.";
+"shelf.guide.open" = "Open File Shelf";
+"shelf.guide.dismiss" = "Got It";

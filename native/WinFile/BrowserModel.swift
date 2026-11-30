@@ -169,6 +169,8 @@ final class BrowserModel: ObservableObject {
     @Published var layoutRaw: String = UserDefaults.standard.string(forKey: "ViewLayout") ?? ViewLayout.details.rawValue { didSet { UserDefaults.standard.set(layoutRaw, forKey: "ViewLayout") } }
     @Published var showHidden: Bool = UserDefaults.standard.bool(forKey: "ShowHiddenFiles") { didSet { UserDefaults.standard.set(showHidden, forKey: "ShowHiddenFiles") } }
     @Published private var sortFieldRaw: String = UserDefaults.standard.string(forKey: "SortField") ?? SortField.name.rawValue { didSet { UserDefaults.standard.set(sortFieldRaw, forKey: "SortField") } }
+    static let foldersFirstKey = "SortFoldersFirst"
+    @Published var foldersFirst = (UserDefaults.standard.object(forKey: BrowserModel.foldersFirstKey) as? Bool) ?? true
     @Published private var sortAscending: Bool = (UserDefaults.standard.object(forKey: "SortAscending") as? Bool) ?? true { didSet { UserDefaults.standard.set(sortAscending, forKey: "SortAscending") } }
 
     // 剪贴板
@@ -701,7 +703,7 @@ final class BrowserModel: ObservableObject {
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.navigationID == navigation else { return }
-                self.items = FileSystemService.sort(loaded, field: self.sortField, ascending: self.sortAscending)
+                self.items = self.sortedItems(loaded)
                 if let pendingID = self.pendingSelectionID,
                    loaded.contains(where: { $0.id == pendingID }) {
                     self.selectedIDs = [pendingID]
@@ -1740,7 +1742,7 @@ final class BrowserModel: ObservableObject {
                         DispatchQueue.main.async { [weak self] in
                             guard let self, self.categoryID == id, self.categoryFilter == category,
                                   self.isLoadingCategory, !token.isCancelled else { return }
-                            self.categoryResults = FileSystemService.sort(items, field: self.sortField, ascending: self.sortAscending)
+                            self.categoryResults = self.sortedItems(items)
                         }
                     })
             }.value
@@ -1749,7 +1751,7 @@ final class BrowserModel: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self, self.categoryID == id, self.categoryFilter == category else { return }
                 self.scanReport = report
-                self.categoryResults = FileSystemService.sort(found, field: self.sortField, ascending: self.sortAscending)
+                self.categoryResults = self.sortedItems(found)
                 self.isLoadingCategory = false
                 self.isBusy = false
                 self.selectedIDs = oldSelection.intersection(Set(found.map(\.id)))
@@ -1823,10 +1825,14 @@ final class BrowserModel: ObservableObject {
 
     /// Only explicit user sorting resets manual positions. Session restoration
     /// and background refreshes continue to preserve the saved arrangement.
-    func sortByUser(field: SortField? = nil, ascending: Bool? = nil) {
+    func sortByUser(field: SortField? = nil, ascending: Bool? = nil, foldersFirst: Bool? = nil) {
         resetIconPositions()
         if let field { sortFieldRaw = field.rawValue }
         if let ascending { sortAscending = ascending }
+        if let foldersFirst {
+            self.foldersFirst = foldersFirst
+            UserDefaults.standard.set(foldersFirst, forKey: Self.foldersFirstKey)
+        }
         applySort()
     }
 
@@ -1840,10 +1846,14 @@ final class BrowserModel: ObservableObject {
         NotificationCenter.default.post(name: IconPositionStorage.didReset, object: directoryID)
     }
 
+    private func sortedItems(_ items: [FileItem]) -> [FileItem] {
+        FileSystemService.sort(items, field: sortField, ascending: sortAscending, foldersFirst: foldersFirst)
+    }
+
     private func applySort() {
-        items = FileSystemService.sort(items, field: sortField, ascending: sortAscending)
-        searchResults = FileSystemService.sort(searchResults, field: sortField, ascending: sortAscending)
-        categoryResults = FileSystemService.sort(categoryResults, field: sortField, ascending: sortAscending)
+        items = sortedItems(items)
+        searchResults = sortedItems(searchResults)
+        categoryResults = sortedItems(categoryResults)
     }
 
     // MARK: - 选择
@@ -2407,7 +2417,7 @@ final class BrowserModel: ObservableObject {
             }.value
             guard let self, !Task.isCancelled, self.searchID == id, self.isSearching else { return }
             self.scanReport = report
-            self.searchResults = FileSystemService.sort(report.items, field: self.sortField, ascending: self.sortAscending)
+            self.searchResults = self.sortedItems(report.items)
             self.selectedIDs = oldSelection.intersection(Set(report.items.map(\.id)))
             self.isBusy = false
             self.statusMessage = needle.isEmpty
