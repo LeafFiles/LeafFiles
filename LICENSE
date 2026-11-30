@@ -1,21 +1,27 @@
-MIT License
+LeafFiles 软件许可协议 1.0
 
-Copyright (c) 2026 曹聪 (fakerUZI)
+版权所有 © 2026 曹聪 (fakerUZI) 及相应权利人。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+一、适用范围
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+本协议适用于随附本协议发布、由授权方拥有权利的 LeafFiles 源码、文档和程序。授权方是对相应内容拥有著作权或有权授予本许可的人。第三方组件依各自的许可使用，包括 Sparkle、7-Zip、libmtp 和 libusb。本协议不限制任何人依据其他有效许可或法律已经享有的权利。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+二、非商业使用源码
+
+任何人均可免费查看、学习本源码。为非商业目的，您还可以复制、编译、修改和运行本软件，并免费向他人分发源码、构建产物和修改版。分发时须随附本协议，保留原有的版权和第三方声明，清楚标明自行作出的修改。此项许可适用于非商业目的的活动，无论使用者是个人还是机构。
+
+三、官方 App 免费办公
+
+个人、企业及其他组织均可免费下载、安装和运行授权方通过 LeafFiles 官方渠道发布的未经修改的 App，用于日常工作和内部业务，包括处理有偿工作中使用的文件。组织可以为此在内部部署、更新和备份官方 App。用户使用 App 处理的文件和工作成果可以用于商业目的。
+
+四、商业授权
+
+将本源码或其修改版用于开发或运营商业产品、将本软件集成或捆绑到商业产品、向第三方收费提供本软件的文件管理功能（包括通过托管服务提供），以及转售本软件、其副本或修改版，均须事先取得相应权利人的单独书面授权。第三条准许的办公使用无须另行授权。申请商业授权可通过项目仓库联系维护者 https://github.com/LeafFiles/LeafFiles 。提交申请本身不构成授权。
+
+五、担保、责任和违约
+
+本软件按现状提供。在适用法律允许的范围内，授权方不保证软件适合特定用途、没有缺陷或不侵犯第三方权利，亦不对使用或分发本软件导致的数据丢失、利润损失或其他损害承担责任。法律规定不得排除或限制的责任仍依法承担。超出本协议许可范围的使用须停止，权利人保留依法追究责任的权利。
+
+六、历史版本
+
+LeafFiles v2.8.1 及此前已按 MIT 许可发布的项目代码，仍可依当时的 MIT 许可使用，包括符合其条件的商业使用。本协议仅适用于采用本协议发布的内容。历史许可见 https://github.com/LeafFiles/LeafFiles/blob/v2.8.1/LICENSE 。

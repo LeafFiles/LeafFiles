@@ -2,7 +2,7 @@
 
 [访问官网](https://leaffiles.github.io/LeafFiles/) · [终端安装](https://leaffiles.github.io/LeafFiles/#quick-install) · [应用源码](https://github.com/LeafFiles/LeafFiles/tree/main)
 
-LeafFiles（原 WinFile）是免费开源的原生 macOS 文件管理器，提供空间清理、微信附件整理、MTP 安卓文件管理、多格式解压、多页签与个人收藏。官网当前介绍正式版 v2.8.1 的文件夹排序选项和文件中转区一次性指引。
+LeafFiles（原 WinFile）是源码可查看、官方 App 可免费办公的原生 macOS 文件管理器，提供空间清理、微信附件整理、MTP 安卓文件管理、多格式解压、多页签与个人收藏。官网当前介绍正式版 v2.8.1 的文件夹排序选项和文件中转区一次性指引。
 
 近期修复已完成回归验证，当前本机使用中暂未发现明显问题。后续围绕文件浏览、整理和管理持续打磨，以界面优化、性能提升和问题修复为主，不扩展无关功能。中英文官网同步更新维护方向，保留原终端安装命令与应用内更新渠道。新增独立贡献者致谢区，根据公开 Issue 感谢 @KaKi87 的建议、问题反馈与验证，区分历史修复与本版更新。
 
