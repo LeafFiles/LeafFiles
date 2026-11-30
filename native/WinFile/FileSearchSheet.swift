@@ -19,16 +19,19 @@ struct AdvancedSearchSheet: View {
     @State private var extensions = ""
     @State private var recursive = true
     @State private var showHidden = false
+    @State private var includeText = false
     @State private var choosingScope = false
     @State private var showsAdvanced = false
-    @State private var selectedID: String?
+    @State private var selectedIDs = Set<String>()
+    @State private var shelfFeedback: String?
     @State private var sortField = SortField.name
     @State private var ascending = true
 
-    init(model: BrowserModel, initialQuery: String? = nil) {
+    init(model: BrowserModel, initialQuery: String? = nil, includeText: Bool = false) {
         self.model = model
         _root = State(initialValue: model.currentDirectory.flatMap { $0.isFileURL ? $0 : nil } ?? FileSystemService.realHomeDirectory())
         _query = State(initialValue: initialQuery ?? model.searchQuery)
+        _includeText = State(initialValue: includeText)
         let criteria = model.searchCriteria
         _minimum = State(initialValue: criteria.minimumBytes.map { String(Double($0) / 1048576) } ?? "")
         _maximum = State(initialValue: criteria.maximumBytes.map { String(Double($0) / 1048576) } ?? "")
@@ -56,7 +59,7 @@ struct AdvancedSearchSheet: View {
             foldersOnly: kind == "all" ? nil : kind == "folders",
             category: kind == "folders" ? nil : FileCategory(rawValue: category),
             extensions: kind == "folders" ? nil : FileSearchCriteria.parseExtensions(extensions)),
-            recursive: recursive, showHidden: showHidden)
+            recursive: recursive, showHidden: showHidden, includeText: includeText)
     }
     private var valid: Bool {
         (kind == "folders" || ((minimum.isEmpty || bytes(minimum) != nil) && (maximum.isEmpty || bytes(maximum) != nil)))
@@ -87,7 +90,8 @@ struct AdvancedSearchSheet: View {
                     .font(.caption).foregroundStyle(.red)
             }
             HStack {
-                Text(L("search.rulesHint", "条件同时满足；仅搜索文件名，不读取文件内容。"))
+                Text(includeText ? L("search.textHint", "同时匹配文件名和 2 MB 以内的纯文本正文。")
+                     : L("search.rulesHint", "条件同时满足；仅搜索文件名，不读取文件内容。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if search.isSearching {
@@ -138,10 +142,14 @@ struct AdvancedSearchSheet: View {
     private var queryControls: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(L("search.nameHint", "输入文件名或部分名称，也可只使用筛选条件"), text: $query)
+            TextField(includeText ? L("search.textPlaceholder", "输入文件名或正文关键词")
+                      : L("search.nameHint", "输入文件名或部分名称，也可只使用筛选条件"), text: $query)
                 .focused($queryFocused).onSubmit { if valid && !search.isSearching { runSearch() } }
                 .accessibilityIdentifier("search.query")
                 .textFieldStyle(.plain)
+            Toggle(L("search.includeText", "包含正文"), isOn: $includeText)
+                .toggleStyle(.checkbox)
+                .accessibilityIdentifier("search.includeText")
         }.padding(10).modifier(InsetSurface())
     }
 
@@ -228,29 +236,44 @@ struct AdvancedSearchSheet: View {
     }
 
     private var resultTable: some View {
-        Table(results, selection: $selectedID) {
+        Table(results, selection: $selectedIDs) {
             TableColumn(L("column.name", "名称")) { item in
-                Label(item.name, systemImage: item.category.symbol).fontWeight(.medium).lineLimit(1).help(item.url.path)
-            }.width(min: 200, ideal: 260)
+                let term = search.request?.query.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                HStack(spacing: 8) {
+                    Image(systemName: item.category.symbol).foregroundStyle(.secondary).frame(width: 18)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(highlighted(item.name, term: term)).fontWeight(.medium).lineLimit(1).help(item.url.path)
+                        if let excerpt = search.report.excerpts[item.id] {
+                            Text(highlighted(excerpt, term: term)).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).help(excerpt)
+                        }
+                    }
+                }.padding(.vertical, 3)
+            }.width(min: 220, ideal: 340)
             TableColumn(L("column.size", "大小")) { Text($0.sizeText).foregroundStyle(.secondary) }.width(85)
             TableColumn(L("column.type", "类型")) { Text($0.category.localizedName) }.width(90)
-            TableColumn(L("search.location", "所在文件夹")) {
-                Text(FileSystemService.abbreviate($0.url.deletingLastPathComponent()))
+            TableColumn(L("search.location", "所在文件夹")) { item in
+                let folder = item.url.deletingLastPathComponent()
+                Text(folderLabel(folder))
                     .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle).help($0.url.deletingLastPathComponent().path)
-            }
+                    .lineLimit(1).truncationMode(.head).help(folder.path)
+            }.width(min: 120, ideal: 220)
         }
+        .environment(\.defaultMinListRowHeight, search.report.excerpts.isEmpty ? 24 : 44)
         .modifier(InsetSurface())
         .accessibilityIdentifier("search.results")
         .contextMenu(forSelectionType: String.self) { ids in
-            if let item = search.report.items.first(where: { ids.contains($0.id) }) {
+            if ids.count == 1, let item = search.report.items.first(where: { ids.contains($0.id) }) {
                 Button(L("action.open", "打开")) { open(item) }
                 Button(L("search.locate", "在新页签中打开所在文件夹")) { locate(item) }
                 Divider()
                 Button(L("action.copyPath", "复制完整路径")) { copyPath(item) }
             }
+            if !ids.isEmpty {
+                Button(L("shelf.add", "加入文件中转区")) { addToShelf(ids) }
+            }
         } primaryAction: { ids in
-            if let item = search.report.items.first(where: { ids.contains($0.id) }) { open(item) }
+            if ids.count == 1, let item = search.report.items.first(where: { ids.contains($0.id) }) { open(item) }
         }
         .background(TableDoubleClickInstaller { table in
             TableDiagnostics.installDoubleClick(on: table) { row in
@@ -269,6 +292,28 @@ struct AdvancedSearchSheet: View {
         }
     }
 
+    private func folderLabel(_ folder: URL) -> String {
+        guard let root = search.report.searchRoot else { return FileSystemService.abbreviate(folder) }
+        let path = folder.standardizedFileURL.path
+        if path == root.path { return root.lastPathComponent }
+        let prefix = root.path == "/" ? "/" : root.path + "/"
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : FileSystemService.abbreviate(folder)
+    }
+
+    private func highlighted(_ text: String, term: String) -> AttributedString {
+        var value = AttributedString(text)
+        guard !term.isEmpty else { return value }
+        var start = text.startIndex
+        while start < text.endIndex,
+              let match = text.range(of: term, options: .caseInsensitive, range: start..<text.endIndex, locale: .current),
+              !match.isEmpty, let range = Range(match, in: value) {
+            value[range].inlinePresentationIntent = .stronglyEmphasized
+            value[range].backgroundColor = Color(nsColor: .systemYellow).opacity(0.45)
+            start = match.upperBound
+        }
+        return value
+    }
+
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             if changed { Text(L("search.changed", "条件已更改，点击搜索以更新结果。")).font(.caption).foregroundStyle(.orange) }
@@ -279,18 +324,28 @@ struct AdvancedSearchSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
+                Button(L("shelf.add", "加入文件中转区")) { addToShelf(selectedIDs) }
+                    .disabled(selectedIDs.isEmpty)
+                    .accessibilityIdentifier("search.addToShelf")
+                if let shelfFeedback { Text(shelfFeedback).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 if search.canExpand && !changed {
-                    Button(L("search.expand", "扩大扫描")) { selectedID = nil; search.expand() }
+                    Button(L("search.expand", "扩大扫描")) { selectedIDs.removeAll(); shelfFeedback = nil; search.expand() }
                 }
                 Button(L("search.close", "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
     }
-    private func runSearch() { selectedID = nil; search.search(request) }
+    private func addToShelf(_ ids: Set<String>) {
+        let urls = results.filter { ids.contains($0.id) }.map(\.url)
+        FileShelfStore.shared.add(urls) { result in
+            shelfFeedback = result.cancelled ? nil : result.message
+        }
+    }
+    private func runSearch() { selectedIDs.removeAll(); shelfFeedback = nil; search.search(request) }
     private func reset() {
         query = ""; minimum = ""; maximum = ""; useStart = false; useEnd = false
-        kind = "all"; category = "all"; extensions = ""; recursive = true; showHidden = false
+        kind = "all"; category = "all"; extensions = ""; recursive = true; showHidden = false; includeText = false
     }
     private func copyPath(_ item: FileItem) {
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(item.url.path, forType: .string)

@@ -49,7 +49,13 @@ enum SnapshotRenderer {
 
     /// 视图模式：详情 / 大图标 / 主页 / 此电脑
     /// （分类与搜索依赖 Table 异步回填，不适合离屏截图，见文件头说明）
-    enum Mode: String { case details, icons, split, home, thisPC, category, wechat, storage, software, search, archive }
+    enum Mode: String { case details, icons, cards, split, home, thisPC, category, wechat, storage, software, search, archive }
+
+    private static var snapshotFolder: URL? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--snapshot-folder"), index + 1 < arguments.count else { return nil }
+        return URL(fileURLWithPath: arguments[index + 1], isDirectory: true).standardizedFileURL
+    }
 
     @MainActor
     static func render(path: String, mode: Mode = .details) {
@@ -65,11 +71,12 @@ enum SnapshotRenderer {
             else { defaults.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "WinFile") }
         }
         let fm = FileManager.default
-        let demo = makeDemoFolder()
-        defer { try? fm.removeItem(at: demo) }
+        let suppliedFolder = (mode == .icons || mode == .cards) ? snapshotFolder : nil
+        let demo = suppliedFolder ?? makeDemoFolder()
+        defer { if suppliedFolder == nil { try? fm.removeItem(at: demo) } }
 
         // 造出与用户截图相似的内容：16 个 PDF，含重名与长短名
-        makePDFSamples(in: demo)
+        if suppliedFolder == nil { makePDFSamples(in: demo) }
         // 授权示例目录，使界面有真实内容
         let engine = FSEngine()
         engine.restrictScopeForTesting([demo])   // 分类检索范围限定在示例目录
@@ -83,9 +90,9 @@ enum SnapshotRenderer {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         switch mode {
-        case .icons, .split:
+        case .icons, .cards, .split:
             engine.restrictScopeForTesting([demo])
-            model.layout = .icons
+            model.layout = mode == .cards ? .cards : .icons
         case .details:
             engine.restrictScopeForTesting([demo])
             if let first = model.items.first(where: { !$0.isContainer }) {
@@ -151,7 +158,12 @@ enum SnapshotRenderer {
             switch mode {
             case .home: displayed.loadHome()
             case .thisPC: displayed.loadThisPC()
-            case .icons, .split: displayed.setLayout(.icons)
+            case .icons, .cards, .split:
+                if let suppliedFolder { displayed.navigate(to: .folder(suppliedFolder)) }
+                displayed.setLayout(mode == .cards ? .cards : .icons)
+                if suppliedFolder != nil, let image = displayed.items.first(where: { $0.category == .image }) {
+                    displayed.selectedIDs = [image.id]
+                }
             case .details:
                 displayed.setLayout(.details)
                 if let first = displayed.items.first(where: { $0.supportsThumbnail }) { displayed.selectedIDs = [first.id] }
@@ -348,13 +360,20 @@ enum SnapshotRenderer {
             try "LeafFiles\n\n这是嵌套目录中的安全测试文档。\n".write(to: nested.appendingPathComponent("阅读说明.txt"), atomically: true, encoding: .utf8)
             try fm.createDirectory(at: folders.appendingPathComponent("空文件夹"), withIntermediateDirectories: true)
             let archive = try ArchiveService.compress([note, table, folders], to: root, name: "项目资料")
-            let engine = FSEngine(); engine.restrictScopeForTesting([root])
-            let browser = BrowserModel(engine: engine, startDirectory: root)
+            let directory = mode == .search ? snapshotFolder ?? root : root
+            let engine = FSEngine(); engine.restrictScopeForTesting([directory])
+            let browser = BrowserModel(engine: engine, startDirectory: directory)
             if CommandLine.arguments.contains("--advanced-preview") { browser.searchCriteria = FileSearchCriteria(extensions: ["txt"]) }
             let content: AnyView
             if mode == .archive {
                 content = AnyView(ArchivePreviewSheet(request: ArchivePreviewRequest(archive: archive, destination: root), browser: browser))
-            } else { content = AnyView(AdvancedSearchSheet(model: browser, initialQuery: "项目")) }
+            } else {
+                let arguments = CommandLine.arguments
+                let term = arguments.firstIndex(of: "--snapshot-query").flatMap { index in
+                    index + 1 < arguments.count ? arguments[index + 1] : nil
+                }
+                content = AnyView(AdvancedSearchSheet(model: browser, initialQuery: term ?? "项目", includeText: term != nil))
+            }
             let width: CGFloat = CommandLine.arguments.contains("--compact-preview") ? 760 : 1080
             let height: CGFloat = CommandLine.arguments.contains("--short-preview") ? 560 : 720
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),

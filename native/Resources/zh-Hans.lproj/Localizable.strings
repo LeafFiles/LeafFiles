@@ -87,6 +87,7 @@
 "column.size" = "大小";
 
 "layout.details" = "详细信息";
+"layout.cards" = "卡片";
 "layout.icons" = "大图标";
 
 /* 菜单 */
@@ -1052,6 +1053,9 @@
 // Independent file search
 "search.windowTitle" = "搜索文件";
 "search.unreadable" = "%d 个位置无法读取，结果可能不完整。";
+"search.includeText" = "包含正文";
+"search.textPlaceholder" = "输入文件名或正文关键词";
+"search.textHint" = "同时匹配文件名和 2 MB 以内的纯文本正文。";
 "search.rulesHint" = "条件同时满足；仅搜索文件名，不读取文件内容。";
 "search.stop" = "停止搜索";
 "search.reset" = "重置条件";
@@ -1262,6 +1266,13 @@
 
 "action.moveHere" = "将项目移到此处";
 "menu.openSelection" = "打开所选项目 / 选择文件夹…";
+"settings.shortcuts" = "快捷键";
+"settings.shortcuts.return" = "文件列表中的回车键";
+"settings.shortcuts.return.hint" = "数字键盘的 Enter 键使用相同设置。";
+"settings.shortcuts.return.rename" = "重命名（访达）";
+"settings.shortcuts.return.open" = "打开所选项目";
+"settings.shortcuts.open" = "打开所选项目";
+"settings.shortcuts.rename" = "重命名所选项目";
 
 "icon.resetPositions" = "重置图标位置";
 "category.settings.title" = "分类扫描";
@@ -1394,3 +1405,71 @@
 "rename.example.baseValue" = "照片";
 "rename.example.reset" = "清空规则";
 "rename.ruleOrder" = "依次应用替换、编号、前后缀，扩展名保持原样。";
+
+/* Network locations, split view and file shelf */
+"network.locations" = "网络位置";
+"network.location" = "网络共享";
+"network.disconnected" = "网络位置「%@」已断开或暂时无法访问。重新连接后可重试。";
+"split.menu" = "分屏";
+"split.stacked" = "上下分屏";
+"split.newSideBySide" = "新建标签页并左右分屏";
+"split.newStacked" = "新建标签页并上下分屏";
+"split.existingTab" = "与已有标签页分屏";
+"split.divider" = "分屏分隔条";
+"shelf.title" = "文件中转区";
+"shelf.count" = "文件中转区（%d）";
+"shelf.add" = "加入文件中转区";
+"shelf.presentation" = "中转区显示方式";
+"shelf.settings" = "中转区设置…";
+"shelf.manage" = "管理中转区";
+"shelf.clear" = "清空中转区";
+"shelf.clearConfirm" = "清空";
+"shelf.clearHint" = "所有项目都会从中转区移出，原文件仍保留在原位。";
+"shelf.actions" = "所选项目操作";
+"shelf.originalFolder" = "所在文件夹";
+"shelf.status" = "状态";
+"shelf.checking" = "正在检查";
+"shelf.missing" = "暂不可用";
+"shelf.copyTo" = "复制到…";
+"shelf.moveTo" = "移动到…";
+"shelf.transferBusy" = "请等待当前文件操作完成。";
+"shelf.dock" = "停靠位置";
+"shelf.dock.hint" = "拖动抽屉标题栏，松手后吸附到最近的屏幕侧边。";
+"shelf.grip.length" = "侧边白条长度";
+"shelf.grip.hint" = "单击展开，上下拖动调整位置，也可拖入文件。";
+"shelf.grip.points" = "%d 点";
+"shelf.presentation.side" = "侧边抽屉";
+"shelf.presentation.notch" = "刘海中转站";
+"shelf.notch.hover" = "悬停展开刘海中转站";
+"shelf.notch.hint" = "指针移入刘海即可展开，关闭后仍可单击。拖入文件时，看到提示后松手即可加入。无刘海的屏幕可使用顶部中转条。";
+"shelf.notch.drop" = "松手加入中转区";
+"shelf.notch.adding" = "正在加入中转区…";
+"shelf.notch.added" = "已加入中转区 · %d 项";
+"shelf.notch.addedPartial" = "已加入 %d 项，跳过 %d 项";
+"shelf.notch.alreadyAdded" = "文件已在中转区";
+"shelf.expand" = "展开中转区";
+"shelf.collapse" = "收起中转区";
+"shelf.edge.off" = "关闭";
+"shelf.edge.left" = "屏幕左侧";
+"shelf.edge.right" = "屏幕右侧";
+"shelf.edge.title" = "从屏幕边缘打开中转区";
+"shelf.edge.hint" = "点击屏幕边缘的中转区把手即可打开。开启后，指针停在把手上也会展开。";
+"shelf.referenceHint" = "把文件拖进来或从右键菜单添加。中转区只保存文件引用。";
+"shelf.empty" = "拖入文件或文件夹";
+"shelf.emptyHint" = "也可从文件的右键菜单添加。";
+"shelf.items" = "%d 项";
+"shelf.selection" = "已选 %d 项";
+"shelf.search" = "搜索文件名";
+"shelf.clearSearch" = "清除搜索";
+"shelf.noMatches" = "没有匹配的文件";
+"shelf.clearSelection" = "清除选择";
+"shelf.share" = "发送所选文件";
+"shelf.unavailable" = "源已移动、被替换或暂时无法访问";
+"shelf.skipped" = "有 %d 项无法读取或超出中转区上限。";
+"shelf.remove" = "移出中转区";
+"shelf.removeSelection" = "从中转区移除所选项";
+"shelf.removeHint" = "只移除所选中转记录，原文件保留在原位。";
+"shelf.destination" = "目标：%@";
+"shelf.noDestination" = "在 LeafFiles 中打开目标文件夹";
+"shelf.copyHere" = "复制到目标";
+"shelf.moveHere" = "移动到目标";

@@ -7,10 +7,13 @@ import Combine
 @MainActor
 final class BrowserWindowCommands: ObservableObject {
     static let shared = BrowserWindowCommands()
+    static let settingsPaneKey = "Settings.SelectedPane"
+    static let fileShelfPane = "fileShelf"
     private let managers = NSMapTable<NSWindow, TabManager>.weakToWeakObjects()
     private var detachedManagers: [UUID: TabManager] = [:]
     var openNewWindow: (() -> Void)?
     private var settingsRequestedForNextWindow = false
+    private var fileShelfRequestedForNextWindow = false
     private weak var observedManager: TabManager?
     private var modelSubscription: AnyCancellable?
     private var notifications = Set<AnyCancellable>()
@@ -67,6 +70,10 @@ final class BrowserWindowCommands: ObservableObject {
             // Registration may happen during a SwiftUI view update.
             DispatchQueue.main.async { [weak manager] in manager?.isShowingSettings = true }
         }
+        if fileShelfRequestedForNextWindow {
+            fileShelfRequestedForNextWindow = false
+            DispatchQueue.main.async { [weak manager] in manager?.activeModel.selectSidebarDestination(.fileShelf) }
+        }
         DispatchQueue.main.async { [weak self] in self?.refresh() }
     }
 
@@ -77,6 +84,40 @@ final class BrowserWindowCommands: ObservableObject {
             settingsRequestedForNextWindow = true
             openNewWindow()
         }
+    }
+
+    func openFileShelfSettings() {
+        UserDefaults.standard.set(Self.fileShelfPane, forKey: Self.settingsPaneKey)
+        if let (window, manager) = browserWindowForShelf() {
+            manager.isShowingSettings = true
+            raise(window)
+        } else {
+            openSettings()
+        }
+    }
+
+    func openFileShelf() {
+        if let (window, manager) = browserWindowForShelf() {
+            manager.isShowingSettings = false
+            manager.activeModel.selectSidebarDestination(.fileShelf)
+            raise(window)
+        } else if let openNewWindow {
+            fileShelfRequestedForNextWindow = true
+            openNewWindow()
+        }
+    }
+
+    private func browserWindowForShelf() -> (NSWindow, TabManager)? {
+        let windows = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
+        for window in windows {
+            if let manager = manager(for: window) { return (window, manager) }
+        }
+        return nil
+    }
+
+    private func raise(_ window: NSWindow) {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     func prepareDetachedWindow(from source: TabManager, tab: WinFileTab, engine: FSEngine) -> UUID? {

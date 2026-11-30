@@ -1,9 +1,37 @@
 import AppKit
 import SwiftUI
 
+/// Drag updates are transient and must not invalidate the entire SwiftUI grid.
+@MainActor
+final class IconGridDragState {
+    var isLocal = false
+    var isMove = false
+    var destination: URL?
+    var showsMoveIndicator = false
+    var nativeActive = false
+    var nativeExitGeneration: UInt64 = 0
+    var nextGeometrySample: TimeInterval = 0
+    private var preparedSequence: Int?
+    private var preparedDestination: URL?
+    private var preparedLocal = false
+
+    func capturePrepared(sequence: Int) {
+        preparedSequence = sequence
+        preparedDestination = destination
+        preparedLocal = isLocal
+    }
+
+    func takePrepared(sequence: Int) -> (destination: URL?, isLocal: Bool)? {
+        guard preparedSequence == sequence else { return nil }
+        preparedSequence = nil
+        return (preparedDestination, preparedLocal)
+    }
+}
+
 /// Native scrolling keeps each retained row's hosting graph independent. Moving
 /// the clip view does not invalidate a SwiftUI tree containing the entire grid.
 struct NativeIconGrid: NSViewRepresentable {
+    let style: IconGridStyle
     let items: [FileItem]
     let selectedIDs: Set<String>
     var cutIDs: Set<String> = []
@@ -21,7 +49,7 @@ struct NativeIconGrid: NSViewRepresentable {
     var onNativeSourceEnd: (() -> Void)? = nil
     var onNativeDrop: ((NSDraggingInfo, NSPoint) -> Bool)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(style: style) }
     func makeNSView(context: Context) -> NativeIconGridScrollView {
         let scroll = NativeIconGridScrollView(frame: .zero)
         context.coordinator.attach(scroll)
@@ -59,7 +87,10 @@ struct NativeIconGrid: NSViewRepresentable {
         private var makeTile: ((FileItem) -> AnyView)?
         private var hosts: [Int: NSHostingView<AnyView>] = [:]
         private var spareHosts: [NSHostingView<AnyView>] = []
-        private var metrics = IconGridMetrics(count: 0, width: 0)
+        private var metrics: IconGridMetrics
+        init(style: IconGridStyle) {
+            metrics = IconGridMetrics(count: 0, width: 0, style: style)
+        }
         private var rowWidth: CGFloat = 0
         private var lastLocateRequest: UUID?
         private var pendingLocation: (index: Int, request: UUID)?
@@ -228,8 +259,8 @@ struct NativeIconGrid: NSViewRepresentable {
             keyboardFocusID = items[next].id
             let frame: NSRect
             if !positions.isEmpty && freeFrames.indices.contains(next) { frame = freeFrames[next] }
-            else { frame = NSRect(x: 0, y: IconGridMetrics.padding + CGFloat(next / metrics.columns) * IconGridMetrics.pitch,
-                                  width: 1, height: IconGridMetrics.pitch) }
+            else { frame = NSRect(x: 0, y: IconGridMetrics.padding + CGFloat(next / metrics.columns) * metrics.pitch,
+                                  width: 1, height: metrics.pitch) }
             scroll.documentView?.scrollToVisible(frame)
             return nil
         }
@@ -248,8 +279,8 @@ struct NativeIconGrid: NSViewRepresentable {
             var selection = selectionBase
             let candidates: [Int]
             if !positions.isEmpty {
-                let first = max(0, Int(floor(rect.minY / IconGridMetrics.pitch)))
-                let last = min(max(0, Int(ceil(freeContentHeight / IconGridMetrics.pitch))), max(first, Int(floor(rect.maxY / IconGridMetrics.pitch))))
+                let first = max(0, Int(floor(rect.minY / metrics.pitch)))
+                let last = min(max(0, Int(ceil(freeContentHeight / metrics.pitch))), max(first, Int(floor(rect.maxY / metrics.pitch))))
                 candidates = first <= last ? Array(Set((first...last).flatMap { freeBuckets[$0] ?? [] })) : []
             } else {
                 candidates = metrics.candidateRows(intersecting: rect).flatMap { Array(metrics.indices(row: $0)) }
@@ -259,8 +290,8 @@ struct NativeIconGrid: NSViewRepresentable {
                 if !positions.isEmpty && freeFrames.indices.contains(index) { frame = freeFrames[index] }
                 else {
                     frame = NSRect(x: IconGridMetrics.padding + CGFloat(index % metrics.columns) * (cellWidth + 10),
-                                   y: IconGridMetrics.padding + CGFloat(index / metrics.columns) * IconGridMetrics.pitch,
-                                   width: cellWidth, height: IconGridMetrics.pitch - 10)
+                                   y: IconGridMetrics.padding + CGFloat(index / metrics.columns) * metrics.pitch,
+                                   width: cellWidth, height: metrics.pitch - 10)
                 }
                 if rect.intersects(frame) { selection.insert(items[index].id) }
             }
@@ -344,16 +375,17 @@ struct NativeIconGrid: NSViewRepresentable {
             guard let makeTile else { return AnyView(EmptyView()) }
             let indices = metrics.indices(row: row)
             let rowItems = indices.map { items[$0] }
+            let height = metrics.pitch - 10
             return AnyView(HStack(alignment: .top, spacing: 10) {
                 ForEach(0..<rowItems.count, id: \.self) { slot in
                     makeTile(rowItems[slot]).frame(maxWidth: .infinity)
-                        .frame(height: IconGridMetrics.pitch - 10, alignment: .top)
+                        .frame(height: height, alignment: .top)
                 }
                 ForEach(0..<(metrics.columns - indices.count), id: \.self) { _ in
                     Color.clear.frame(maxWidth: .infinity)
                 }
             }
-            .frame(width: rowWidth, height: IconGridMetrics.pitch - 10, alignment: .top)
+            .frame(width: rowWidth, height: height, alignment: .top)
             .environment(\.self, environment))
         }
 
@@ -364,19 +396,19 @@ struct NativeIconGrid: NSViewRepresentable {
 
         private func layoutFreeItems(in scroll: NativeIconGridScrollView, document: NSView) {
             let width = max(1, scroll.contentSize.width)
-            let nextMetrics = IconGridMetrics(count: items.count, width: width)
+            let nextMetrics = IconGridMetrics(count: items.count, width: width, style: metrics.style)
             let cellWidth = max(1, (width - IconGridMetrics.padding * 2 - CGFloat(nextMetrics.columns - 1) * 10) / CGFloat(nextMetrics.columns))
-            let height = IconGridMetrics.pitch - 10
+            let height = metrics.pitch - 10
             if freeLayoutWidth != width || freeFrames.count != items.count {
                 freeLayoutWidth = width
                 freeBuckets.removeAll()
                 freeFrames = items.enumerated().map { index, item in
                     let standard = CGPoint(x: IconGridMetrics.padding + CGFloat(index % nextMetrics.columns) * (cellWidth + 10),
-                                           y: IconGridMetrics.padding + CGFloat(index / nextMetrics.columns) * IconGridMetrics.pitch)
+                                           y: IconGridMetrics.padding + CGFloat(index / nextMetrics.columns) * metrics.pitch)
                     let position = positions[item.id] ?? standard
                     let frame = NSRect(x: min(max(0, position.x), max(0, width - cellWidth)), y: max(0, position.y), width: cellWidth, height: height)
-                    let first = Int(frame.minY / IconGridMetrics.pitch)
-                    let last = Int(frame.maxY / IconGridMetrics.pitch)
+                    let first = Int(frame.minY / metrics.pitch)
+                    let last = Int(frame.maxY / metrics.pitch)
                     for row in first...last { freeBuckets[row, default: []].append(index) }
                     return frame
                 }
@@ -391,9 +423,9 @@ struct NativeIconGrid: NSViewRepresentable {
                 scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView)
                 lastLocateRequest = target.request; pendingLocation = nil
             }
-            let visibleRect = scroll.contentView.bounds.insetBy(dx: 0, dy: -IconGridMetrics.pitch * 2)
-            let first = max(0, Int(visibleRect.minY / IconGridMetrics.pitch))
-            let last = max(first, Int(visibleRect.maxY / IconGridMetrics.pitch))
+            let visibleRect = scroll.contentView.bounds.insetBy(dx: 0, dy: -metrics.pitch * 2)
+            let first = max(0, Int(visibleRect.minY / metrics.pitch))
+            let last = max(first, Int(visibleRect.maxY / metrics.pitch))
             let visible = Set((first...last).flatMap { freeBuckets[$0] ?? [] }.filter { freeFrames[$0].intersects(visibleRect) })
             for index in Array(hosts.keys) where !visible.contains(index) {
                 if let host = hosts.removeValue(forKey: index) { host.isHidden = true; spareHosts.append(host) }
@@ -424,7 +456,7 @@ struct NativeIconGrid: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.onScrollOffset(offset) }
             if !positions.isEmpty { layoutFreeItems(in: scroll, document: document); return }
             let width = max(0, scroll.contentSize.width)
-            let next = IconGridMetrics(count: items.count, width: width)
+            let next = IconGridMetrics(count: items.count, width: width, style: metrics.style)
             let nextRowWidth = max(1, width - IconGridMetrics.padding * 2)
             let geometryChanged = metrics.columns != next.columns || rowWidth != nextRowWidth
             metrics = next
@@ -434,7 +466,7 @@ struct NativeIconGrid: NSViewRepresentable {
             let bounds = scroll.contentView.bounds
             var y = min(max(0, bounds.minY), max(0, size.height - bounds.height))
             if width > 0, bounds.height > 0, let target = pendingLocation, items.indices.contains(target.index) {
-                let center = IconGridMetrics.padding + CGFloat(target.index / metrics.columns) * IconGridMetrics.pitch + IconGridMetrics.pitch / 2
+                let center = IconGridMetrics.padding + CGFloat(target.index / metrics.columns) * metrics.pitch + metrics.pitch / 2
                 y = min(max(0, size.height - bounds.height), max(0, center - bounds.height / 2))
                 lastLocateRequest = target.request
                 pendingLocation = nil
@@ -452,8 +484,8 @@ struct NativeIconGrid: NSViewRepresentable {
             }
             for row in visible {
                 let frame = NSRect(x: IconGridMetrics.padding,
-                    y: IconGridMetrics.padding + CGFloat(row) * IconGridMetrics.pitch,
-                    width: rowWidth, height: IconGridMetrics.pitch - 10)
+                    y: IconGridMetrics.padding + CGFloat(row) * metrics.pitch,
+                    width: rowWidth, height: metrics.pitch - 10)
                 if let host = hosts[row] {
                     if geometryChanged { host.rootView = rowView(row) }
                     if host.frame != frame { host.frame = frame }

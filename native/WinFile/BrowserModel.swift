@@ -10,6 +10,7 @@ enum SidebarSelection: Hashable {
     case folder(URL)
     case applications
     case appData
+    case fileShelf
     case weChatCleanup
     case storageCleanup
     /// 安卓设备页（显示该设备的存储位置）
@@ -21,8 +22,24 @@ enum CleanupSection: String, Codable {
     case general, software
 }
 
-enum ViewLayout: String {
-    case details, icons
+enum ViewLayout: String, CaseIterable {
+    case details, icons, cards
+
+    var title: String {
+        switch self {
+        case .details: return L("layout.details", "详细信息")
+        case .icons: return L("layout.icons", "大图标")
+        case .cards: return L("layout.cards", "卡片")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .details: return "list.bullet"
+        case .icons: return "square.grid.2x2"
+        case .cards: return "rectangle.grid.2x2"
+        }
+    }
 }
 
 enum SortField: String, CaseIterable {
@@ -130,6 +147,7 @@ final class BrowserModel: ObservableObject {
     private var androidConnectionIdentity: String?
     private var androidDevicesSubscription: AnyCancellable?
     private var volumesSubscription: AnyCancellable?
+    private var browsingNetworkLocation: MountedNetworkLocation?
     private let androidRegistry: AndroidDeviceRegistry
     private let androidOpenService: AndroidOpenService
     private let androidOpenHandler: (([URL], Bool) -> Void)?
@@ -166,7 +184,7 @@ final class BrowserModel: ObservableObject {
 
     var canPaste: Bool { !isCategoryView && !isBusy && archiveProgress == nil && fileTransferProgress == nil && transferProgress == nil && deletionProgress == nil && currentDirectory != nil && (clipboard != nil || (isAndroidPath && androidClipboard != nil)) }
     var canMutateFiles: Bool {
-        !isBusy && !FileOperationHistory.shared.isBusy && fileTransferProgress == nil && archiveProgress == nil && transferProgress == nil && deletionProgress == nil
+        !isBusy && directoryReadError == nil && !FileOperationHistory.shared.isBusy && fileTransferProgress == nil && archiveProgress == nil && transferProgress == nil && deletionProgress == nil
             && (!isWeChatAttachmentsView || (!weChatCleanup.isScanning && !weChatCleanup.isCleaning))
             && (activeStorageCleanup?.busy != true)
     }
@@ -243,8 +261,15 @@ final class BrowserModel: ObservableObject {
         volumesSubscription = NotificationCenter.default.publisher(for: .winFileVolumesChanged)
             .receive(on: RunLoop.main).sink { [weak self, weak engine] note in
                 guard let self, let engine, (note.object as? FSEngine) === engine,
-                      !self.isSuspended, let category = self.categoryFilter else { return }
-                self.loadCategory(category)
+                      !self.isSuspended else { return }
+                if let category = self.categoryFilter { self.loadCategory(category) }
+                else if self.isThisPCView { self.reload() }
+                else if let directory = self.currentDirectory,
+                        let location = self.browsingNetworkLocation, location.contains(directory),
+                        self.fileTransferProgress == nil, self.archiveProgress == nil, self.deletionProgress == nil,
+                        !engine.networkLocations.contains(location) || self.directoryReadError != nil {
+                    self.load(directory: directory, resetCategory: false)
+                }
             }
         filesChangedSubscription = NotificationCenter.default.publisher(for: .winFileFilesChanged)
             .receive(on: RunLoop.main).sink { [weak self] _ in
@@ -333,6 +358,7 @@ final class BrowserModel: ObservableObject {
     }
 
     var isStorageCleanupView: Bool { selection == .storageCleanup }
+    var isFileShelfView: Bool { selection == .fileShelf }
 
     // Keep the destination case for existing saved sessions and navigation history.
     var isWeChatCleanupView: Bool { selection == .weChatCleanup }
@@ -342,6 +368,7 @@ final class BrowserModel: ObservableObject {
     var isCleaningStorage: Bool { cleanupIsCleaning }
     func selectSidebarDestination(_ destination: SidebarSelection) {
         if destination == .storageCleanup && isCleanupView { return }
+        if destination == .fileShelf && isFileShelfView { return }
         navigate(to: destination)
     }
     @discardableResult
@@ -382,7 +409,7 @@ final class BrowserModel: ObservableObject {
     /// `displayedItems` 对它们恒为空 —— 若不排除，空状态提示会叠在页面上。
     var showsFileList: Bool {
         !isHomeView && !isThisPCView && !isAppDataView
-            && !isAndroidDeviceView && !isApplicationsView && !isWeChatCleanupView && !isStorageCleanupView
+            && !isAndroidDeviceView && !isApplicationsView && !isCleanupView && !isFileShelfView
     }
 
     var supportsDirectorySearch: Bool {
@@ -449,6 +476,7 @@ final class BrowserModel: ObservableObject {
             return L("view.applications", "应用程序")
         case .appData:
             return L("view.appData", "应用数据")
+        case .fileShelf: return L("shelf.title", "文件中转区")
         case .storageCleanup: return L("cleanup.title", "空间清理")
         case .weChatCleanup:
             return L("cleanup.title", "空间清理")
@@ -517,7 +545,10 @@ final class BrowserModel: ObservableObject {
         case .appData:
             loadAppData()
         case .weChatCleanup, .storageCleanup:
-            loadCleanupPage()
+            loadUtilityPage()
+        case .fileShelf:
+            loadUtilityPage()
+            FileShelfStore.shared.refresh()
         case .androidDevice(let serial):
             loadAndroidDevice(serial: serial)
         case .category(let category):
@@ -540,6 +571,7 @@ final class BrowserModel: ObservableObject {
         case .thisPC: return "此电脑"
         case .applications: return "应用程序"
         case .appData: return "应用数据"
+        case .fileShelf: return "文件中转区"
         case .weChatCleanup: return "软件清理"
         case .storageCleanup: return "空间清理"
         case .androidDevice(let serial): return "安卓设备:\(serial)"
@@ -571,6 +603,7 @@ final class BrowserModel: ObservableObject {
     // MARK: - 加载
 
     func reload() {
+        if isFileShelfView { FileShelfStore.shared.refresh(); return }
         if let store = activeStorageCleanup { store.scan(); return }
         if isWeChatCleanupView { weChatCleanup.scan(); return }
         if let category = categoryFilter { loadCategory(category, expanding: true); return }
@@ -628,6 +661,10 @@ final class BrowserModel: ObservableObject {
             loadAndroidDirectory(directory)
             return
         }
+        let network = engine.networkLocations.filter { $0.contains(directory) }.max { $0.id.count < $1.id.count }
+            ?? browsingNetworkLocation.flatMap { $0.contains(directory) ? $0 : nil }
+        browsingNetworkLocation = network
+        let unmounted = network.map { !engine.networkLocations.contains($0) } ?? false
         homeTask?.cancel()
         listingTask?.cancel()
         searchTask?.cancel()
@@ -653,7 +690,8 @@ final class BrowserModel: ObservableObject {
             var failure: NSError?
             do {
                 let listing = try await Task.detached(priority: .userInitiated) {
-                    try FileSystemService.directoryListing(directory, showHidden: showHidden)
+                    if unmounted { throw FSError.volumeUnavailable(directory) }
+                    return try FileSystemService.directoryListing(directory, showHidden: showHidden)
                 }.value
                 loaded = listing.items
                 browsingDirectory = listing.directory
@@ -676,9 +714,13 @@ final class BrowserModel: ObservableObject {
                     self.directoryWatcher = nil
                     self.watchedDirectory = nil
                     TabDiagnostics.shared.recordFileError(failure, operation: "listDirectory", url: directory)
-                    self.directoryReadError = failure.localizedDescription
-                    self.errorMessage = failure.localizedDescription
-                    self.statusMessage = failure.localizedDescription
+                    let disconnected = network != nil && (unmounted || MountedNetworkLocation.isConnectionError(failure))
+                    let message = disconnected
+                        ? L("network.disconnected", "网络位置「%@」已断开或暂时无法访问。重新连接后可重试。", network?.name ?? directory.lastPathComponent)
+                        : failure.localizedDescription
+                    self.directoryReadError = message
+                    self.errorMessage = disconnected ? nil : message
+                    self.statusMessage = message
                 } else {
                     if let browsingDirectory {
                         self.currentDirectory = browsingDirectory
@@ -752,6 +794,7 @@ final class BrowserModel: ObservableObject {
     }
     private func installDirectoryWatcher() {
         guard watchesChanges, let directory = currentDirectory, directory.isFileURL, !isCategoryView else { return }
+        guard browsingNetworkLocation?.contains(directory) != true else { return }
         guard watchedDirectory?.path != directory.path else { return }
         watchedDirectory = directory
         directoryWatcher = DirectoryWatcher(directory: directory) { [weak self] in
@@ -855,7 +898,7 @@ final class BrowserModel: ObservableObject {
 
     // MARK: - 此电脑（This PC）
 
-    private func loadCleanupPage() {
+    private func loadUtilityPage() {
         listingTask?.cancel()
         searchTask?.cancel()
         categoryTask?.cancel()
@@ -2052,6 +2095,11 @@ final class BrowserModel: ObservableObject {
         startFileTransfer(urls.filter(\.isFileURL), to: directory, mode: .copy)
     }
 
+    func transferShelfEntries(_ entries: [FileShelfEntry], to directory: URL, mode: FSEngine.TransferMode) {
+        guard directory.isFileURL, isFileShelfView || (currentDirectory == directory && !isAggregatedView) else { return }
+        startFileTransfer(entries.map(\.url), to: directory, mode: mode, shelfEntries: entries)
+    }
+
     func dropFiles(_ urls: [URL], from current: URL, to destination: URL, failed: Int = 0) {
         guard failed == 0 else {
             statusMessage = L("operation.dropReadFailed", "无法读取拖入的部分文件，请重试。")
@@ -2076,7 +2124,8 @@ final class BrowserModel: ObservableObject {
         else { selectFolder(directory) }
     }
 
-    private func startFileTransfer(_ urls: [URL], to directory: URL, mode: FSEngine.TransferMode, clipboardGeneration: Int? = nil) {
+    private func startFileTransfer(_ urls: [URL], to directory: URL, mode: FSEngine.TransferMode,
+                                   clipboardGeneration: Int? = nil, shelfEntries: [FileShelfEntry]? = nil) {
         guard canMutateFiles, !urls.isEmpty else { return }
         let navigation = navigationID
         let token = ScanCancellation()
@@ -2086,10 +2135,14 @@ final class BrowserModel: ObservableObject {
         isBusy = true
         lastTransferOutcome = nil
         fileTransferProgress = FileTransferProgress(total: urls.count, isMoving: mode == .move)
+        let shelfByPath = shelfEntries.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
         Task { [weak self] in
             let items = await Self.fileItems(for: urls, cancelled: { token.isCancelled })
             var outcome = await Task.detached(priority: .userInitiated) { [weak self] in
-                FileTransferService.transfer(items, to: directory, mode: mode, token: token) { progress in
+                FileTransferService.transfer(items, to: directory, mode: mode, token: token, checkSource: { item in
+                    guard let shelfByPath else { return true }
+                    return shelfByPath[item.url.standardizedFileURL.path]?.isCurrent == true
+                }) { progress in
                     Task { @MainActor [weak self] in
                         guard let self, self.fileTransferID == id else { return }
                         self.fileTransferProgress = progress
@@ -2103,6 +2156,15 @@ final class BrowserModel: ObservableObject {
             }
             guard let self, self.fileTransferID == id else { return }
             outcome.retryURLs += urls.filter { url in !items.contains { $0.id == FileItem.canonicalID(for: url) } }
+            if let shelfEntries {
+                // Shelf retries must go through the identity check again.
+                outcome.retryURLs = []
+                if mode == .move {
+                    let moved = Set(outcome.moves.map { $0.original.standardizedFileURL.path })
+                    FileShelfStore.shared.remove(Set(shelfEntries.filter { moved.contains($0.id) }))
+                }
+                FileShelfStore.shared.refresh()
+            }
             outcome.clipboardGeneration = clipboardGeneration
             self.lastTransferOutcome = outcome
             self.fileTransferID = UUID()

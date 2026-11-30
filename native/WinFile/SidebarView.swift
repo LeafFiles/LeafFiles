@@ -15,6 +15,7 @@ struct SidebarView: View {
     var openSettings: () -> Void = {}
     /// 分类的显示与顺序（右键菜单与拖拽排序共用）
     @ObservedObject private var preferences = SidebarPreferences.shared
+    @ObservedObject private var shelf = FileShelfStore.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -170,6 +171,16 @@ struct SidebarView: View {
                     }
                 }
             }
+            if !engine.networkLocations.isEmpty {
+                Section(L("network.locations", "网络位置")) {
+                    ForEach(engine.networkLocations) { location in
+                        Label(location.name, systemImage: "network")
+                            .lineLimit(1)
+                            .help(location.url.path)
+                            .tag(SidebarSelection.folder(location.url))
+                    }
+                }
+            }
             AndroidSidebarSection()
         }
         .listStyle(.sidebar)
@@ -190,6 +201,27 @@ struct SidebarView: View {
 
     private var sidebarFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button {
+                FileShelfPanel.shared.closeOverlay()
+                model.selectSidebarDestination(.fileShelf)
+            } label: {
+                Label(shelf.entries.isEmpty ? L("shelf.title", "文件中转区") :
+                      L("shelf.count", "文件中转区（%d）", shelf.entries.count), systemImage: "tray")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 9)
+                    .foregroundStyle(model.isFileShelfView ? Color.accentColor : .primary)
+                    .background(model.isFileShelfView ? Color.accentColor.opacity(0.13) : .clear,
+                                in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("sidebar.shelf")
+                .accessibilityAddTraits(model.isFileShelfView ? .isSelected : [])
+                .contextMenu {
+                    ForEach(FileShelfPresentation.allCases) { shape in
+                        Button(shape.title) { FileShelfPanel.shared.toggle(shape) }
+                    }
+                    Divider()
+                    Button(L("shelf.settings", "中转区设置…")) { FileShelfPanel.shared.openSettings() }
+                }
             Button { model.selectSidebarDestination(.storageCleanup) } label: {
                 Label(L("cleanup.title", "空间清理"), systemImage: "externaldrive.badge.minus")
                     .frame(maxWidth: .infinity, alignment: .leading)

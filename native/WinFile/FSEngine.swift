@@ -159,6 +159,7 @@ final class FSEngine: ObservableObject {
 
     @Published private(set) var places: [SidebarPlace] = []
     @Published private(set) var volumes: [SidebarPlace] = []
+    @Published private(set) var networkLocations: [MountedNetworkLocation] = []
     @Published private(set) var authorizedRoots: [URL] = []
     @Published private(set) var categoryCounts: [FileCategory: Int] = [:]
     @Published private(set) var countingCategories = false
@@ -172,11 +173,14 @@ final class FSEngine: ObservableObject {
     private var countCancellation: ScanCancellation?
     private var languageSubscription: AnyCancellable?
     private var volumeSubscriptions = Set<AnyCancellable>()
+    private let networkSnapshot: () -> [MountedNetworkLocation]?
 
     private let foldersKey = "AddedFolderPaths"
 
-    init(categoryScan: CategoryScanPreferences? = nil) {
+    init(categoryScan: CategoryScanPreferences? = nil,
+         networkSnapshot: @escaping () -> [MountedNetworkLocation]? = MountedNetworkLocation.snapshot) {
         self.categoryScan = categoryScan ?? CategoryScanPreferences()
+        self.networkSnapshot = networkSnapshot
         loadAddedFolders()
         buildPlaces()
         buildVolumes()
@@ -186,12 +190,8 @@ final class FSEngine: ObservableObject {
             .store(in: &volumeSubscriptions)
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             NSWorkspace.shared.notificationCenter.publisher(for: name)
-                .receive(on: RunLoop.main).sink { [weak self] _ in
-                    guard let self else { return }
-                    self.buildVolumes()
-                    self.scheduleCategoryCount(force: true)
-                    NotificationCenter.default.post(name: .winFileVolumesChanged, object: self)
-                }.store(in: &volumeSubscriptions)
+                .receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshMountedLocations() }
+                .store(in: &volumeSubscriptions)
         }
         languageSubscription = Localization.shared.objectWillChange.receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -226,11 +226,15 @@ final class FSEngine: ObservableObject {
     }
 
     private func buildVolumes() {
+        if let snapshot = networkSnapshot(), snapshot != networkLocations {
+            networkLocations = snapshot
+        }
         let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey]
-        let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys,
+        let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil,
                                                               options: [.skipHiddenVolumes]) ?? []
         var seen = Set<String>()
         volumes = mounted.compactMap { url in
+            guard !networkLocations.contains(where: { $0.contains(url) }) else { return nil }
             let normalized = url.standardizedFileURL.resolvingSymlinksInPath()
             guard normalized.path != "/", seen.insert(normalized.path).inserted else { return nil }
             let values = try? url.resourceValues(forKeys: Set(keys))
@@ -238,6 +242,12 @@ final class FSEngine: ObservableObject {
                                 url: normalized, kind: .volume, symbol: "externaldrive.fill",
                                 isEjectable: values?.volumeIsEjectable ?? false)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func refreshMountedLocations() {
+        buildVolumes()
+        scheduleCategoryCount(force: true)
+        NotificationCenter.default.post(name: .winFileVolumesChanged, object: self)
     }
 
     // MARK: - 常用文件夹

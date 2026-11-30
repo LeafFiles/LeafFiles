@@ -31,6 +31,7 @@ struct SavedBrowserTab: Codable {
         case .thisPC: kind = "thisPC"
         case .applications: kind = "applications"
         case .appData: kind = "appData"
+        case .fileShelf: kind = "fileShelf"
         case .weChatCleanup, .storageCleanup: kind = "storageCleanup"
         default: kind = "home"
         }
@@ -63,6 +64,7 @@ struct SavedBrowserTab: Codable {
         case "thisPC": return .thisPC
         case "applications": return .applications
         case "appData": return .appData
+        case "fileShelf": return .fileShelf
         case "wechat": return .weChatCleanup
         case "storageCleanup": return cleanupSection == .software ? .weChatCleanup : .storageCleanup
         default: return .home

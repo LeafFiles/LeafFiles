@@ -28,6 +28,7 @@ struct MainView: View {
     @State private var dragTargetID: UUID?
     @State private var splitLeftID: UUID?
     @State private var splitRightID: UUID?
+    @State private var splitAxis: BrowserSplitAxis = .sideBySide
     @State private var lastRegularTabID: UUID?
 
     /// 兼容旧测试入口
@@ -81,7 +82,7 @@ struct MainView: View {
 
     private var browsingLayout: some View {
         GeometryReader { geometry in
-            let inspectorAvailable = !model.isWeChatCleanupView && !model.isStorageCleanupView
+            let inspectorAvailable = !model.isCleanupView && !model.isFileShelfView
             let inspectorVisible = showInspector && inspectorAvailable
             let collapsedRails = (showSidebar ? 0 : 1) + (inspectorAvailable && !showInspector ? 1 : 0)
             let paneBudget = max(0, geometry.size.width - CGFloat(collapsedRails) * PaneLayout.divider)
@@ -385,6 +386,12 @@ struct MainView: View {
                         tabChip(left, grouped: true)
                         Rectangle().fill(InterfaceStyle.border.opacity(0.7)).frame(width: 1, height: 15)
                         tabChip(right, grouped: true)
+                        Button { splitAxis = splitAxis.other } label: {
+                            Image(systemName: splitAxis.other.symbol).frame(width: 22, height: 24)
+                        }.buttonStyle(.plain)
+                            .help(splitAxis.other.title)
+                            .accessibilityLabel(splitAxis.other.title)
+                            .accessibilityIdentifier("tabs.split.orientation")
                         Button { toggleSplit() } label: {
                             Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                                 .frame(width: 20, height: 24)
@@ -406,17 +413,23 @@ struct MainView: View {
                     .buttonStyle(.plain).help(L("tab.new", "新标签页") + " (⌘T)")
                 if splitRightID == nil {
                     Menu {
-                        Button {
-                            let tab = tabManager.newTab(activate: false)
-                            startSplit(with: tab)
-                        } label: {
-                            Label(L("split.newTab", "新建标签页并分屏"), systemImage: "plus")
+                        ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
+                            Button {
+                                let tab = tabManager.newTab(activate: false)
+                                startSplit(with: tab, axis: axis)
+                            } label: {
+                                Label(axis.newTabTitle, systemImage: axis.symbol)
+                            }
                         }
-                        if tabs.contains(where: { $0.id != activeTab.id }) {
+                        if tabs.count > 1 {
                             Divider()
-                            ForEach(tabs.filter { $0.id != activeTab.id }) { tab in
-                                Button { startSplit(with: tab) } label: {
-                                    Label(tab.title, systemImage: tab.symbol)
+                            Menu(L("split.existingTab", "与已有标签页分屏")) {
+                                ForEach(tabs.filter { $0.id != activeTab.id }) { tab in
+                                    Menu(tab.title) {
+                                        ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
+                                            Button(axis.title) { startSplit(with: tab, axis: axis) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -424,8 +437,8 @@ struct MainView: View {
                         Image(systemName: "rectangle.split.2x1").frame(width: 22, height: 22)
                     }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help(L("split.open", "左右分屏"))
-                    .accessibilityLabel(L("split.open", "左右分屏"))
+                    .help(L("split.menu", "分屏"))
+                    .accessibilityLabel(L("split.menu", "分屏"))
                     .accessibilityIdentifier("tabs.split.toggle")
                 }
                 Menu {
@@ -520,7 +533,7 @@ struct MainView: View {
                 onBeginEditing: beginEditingPath
             )
 
-            if !model.isCleanupView {
+            if !model.isCleanupView && !model.isFileShelfView {
                 if !model.isAndroidPath {
                     Menu {
                         Button(L("rename.batch", "批量重命名")) { dialog = .batchRename(model.selectedItems) }
@@ -561,13 +574,19 @@ struct MainView: View {
                     .help(model.sortAscendingFlag ? L("sort.switchDescending", "当前升序，点击切换为降序") : L("sort.switchAscending", "当前降序，点击切换为升序"))
                     .accessibilityLabel(model.sortAscendingFlag ? L("sort.switchDescending", "当前升序，点击切换为降序") : L("sort.switchAscending", "当前降序，点击切换为升序"))
                     .accessibilityIdentifier("sort.direction")
-                    Button { model.setLayout(model.layout == .icons ? .details : .icons) } label: {
-                        Image(systemName: model.layout == .icons ? "list.bullet" : "square.grid.2x2")
-                            .frame(width: 24, height: 24)
+                    Menu {
+                        Picker(L("menu.layout", "视图方式"), selection: Binding(get: { model.layout }, set: { model.setLayout($0) })) {
+                            ForEach(ViewLayout.allCases, id: \.self) { layout in
+                                Label(layout.title, systemImage: layout.symbol).tag(layout)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: model.layout.symbol).frame(width: 24, height: 24)
                     }
-                    .buttonStyle(LeafToolbarButtonStyle())
-                    .help(model.layout == .icons ? L("layout.switchDetails", "切换为列表视图") : L("layout.switchIcons", "切换为图标视图"))
-                    .accessibilityLabel(model.layout == .icons ? L("layout.switchDetails", "切换为列表视图") : L("layout.switchIcons", "切换为图标视图"))
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help(L("menu.layout", "视图方式"))
+                    .accessibilityLabel(L("menu.layout", "视图方式"))
+                    .accessibilityValue(model.layout.title)
                     .accessibilityIdentifier("layout.toggle")
                 }
             }
@@ -625,10 +644,7 @@ struct MainView: View {
            let left = tabs.first(where: { $0.id == leftID }),
            let right = tabs.first(where: { $0.id == rightID }) {
             ZStack {
-                HSplitView {
-                    splitPane(left)
-                    splitPane(right)
-                }
+                BrowserPaneSplit(axis: splitAxis, first: splitPane(left), second: splitPane(right))
                 .opacity(isSplitDisplayed ? 1 : 0)
                 .allowsHitTesting(isSplitDisplayed)
                 .accessibilityHidden(!isSplitDisplayed)
@@ -647,7 +663,7 @@ struct MainView: View {
         CachedTabContent(engine: engine, manager: tabManager, tab: tab, tabs: tabs, dialog: $dialog,
                          openFolderPanel: { selectTab(tab); openFolderPanel() },
                          onActivate: { if isSplitDisplayed { selectTab(tab) } })
-            .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if isSplitDisplayed && tab.id == tabManager.activeID {
                     Rectangle()
@@ -669,9 +685,10 @@ struct MainView: View {
         }
     }
 
-    private func startSplit(with right: WinFileTab) {
+    private func startSplit(with right: WinFileTab, axis: BrowserSplitAxis = .sideBySide) {
         let left = tabManager.activeTab
         guard left.id != right.id, tabs.contains(where: { $0.id == right.id }) else { return }
+        splitAxis = axis
         splitLeftID = left.id; splitRightID = right.id
         updateVisibleSplitTabs()
     }
@@ -723,7 +740,7 @@ struct MainView: View {
             .opacity(tabManager.isShowingSettings ? 0 : 1)
             .disabled(tabManager.isShowingSettings)
             .accessibilityHidden(tabManager.isShowingSettings)
-            if !model.isWeChatCleanupView && !model.isStorageCleanupView {
+            if !model.isCleanupView && !model.isFileShelfView {
                 Button { showInspector.toggle() } label: {
                     Label(WLocalizedString("action.toggleInspector", comment: "显示详细信息"),
                           systemImage: "sidebar.right")

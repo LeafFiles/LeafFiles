@@ -14,9 +14,9 @@
     [self refresh:nil];
 }
 - (void)refresh:(NSNotification *)notification {
-    (void)notification;
     NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:@"local.winfile.mac"];
-    NSString *choice = [defaults stringForKey:@"Appearance.DockIcon.v1"];
+    id notifiedChoice = notification.userInfo[@"choice"];
+    NSString *choice = [notifiedChoice isKindOfClass:NSString.class] ? notifiedChoice : [defaults stringForKey:@"Appearance.DockIcon.v1"];
     NSURL *app = [[[[NSBundle bundleForClass:self.class] bundleURL] URLByDeletingLastPathComponent]
                   URLByDeletingLastPathComponent];
     app = [app URLByDeletingLastPathComponent];

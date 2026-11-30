@@ -1,15 +1,16 @@
 import AppKit
 import Quartz
+import SwiftUI
 
 @MainActor
 final class QuickLookService: NSResponder, QLPreviewPanelDataSource {
     static let shared = QuickLookService()
     private var urls: [URL] = []
     private weak var hostWindow: NSWindow?
-    func show(_ urls: [URL]) {
+    func show(_ urls: [URL], from preferredWindow: NSWindow? = nil) {
         self.urls = urls.filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
         guard !self.urls.isEmpty, let panel = QLPreviewPanel.shared() else { return }
-        guard let window = (NSApp.keyWindow is QLPreviewPanel ? NSApp.mainWindow : NSApp.keyWindow) else { return }
+        guard let window = preferredWindow ?? (NSApp.keyWindow is QLPreviewPanel ? NSApp.mainWindow : NSApp.keyWindow) else { return }
         if hostWindow !== window {
             if let old = hostWindow, old.nextResponder === self { old.nextResponder = nextResponder }
             nextResponder = window.nextResponder
@@ -29,5 +30,26 @@ final class QuickLookService: NSResponder, QLPreviewPanelDataSource {
     }
     nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
         MainActor.assumeIsolated { urls.indices.contains(index) ? urls[index] as NSURL : nil }
+    }
+}
+
+struct EmbeddedQuickLook: NSViewRepresentable {
+    let url: URL
+    var style: QLPreviewViewStyle = .normal
+
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view = QLPreviewView(frame: .zero, style: style)!
+        if style == .compact { view.autostarts = false }
+        view.previewItem = url as NSURL
+        return view
+    }
+
+    func updateNSView(_ view: QLPreviewView, context: Context) {
+        if view.previewItem?.previewItemURL != url { view.previewItem = url as NSURL }
+    }
+
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) {
+        view.previewItem = nil
+        view.close()
     }
 }

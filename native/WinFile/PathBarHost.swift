@@ -30,6 +30,7 @@ struct PathBarHost: View {
 
     /// 当前地址栏应表达的位置（路径或页面名）：用作视图身份，路径变化即强制重建
     var addressIdentity: String {
+        if model.isFileShelfView { return "page:fileShelf" }
         if model.isCleanupView { return "page:storageCleanup" }
         if model.isHomeView { return "page:home" }
         if model.isThisPCView { return "page:thispc" }
@@ -63,23 +64,22 @@ struct PathBarHost: View {
                 )
             } else {
                 HStack(spacing: 2) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 2) {
-                            ForEach(Array(crumbSegments.enumerated()), id: \.offset) { index, segment in
-                                if index > 0 { crumbSeparator }
-                                crumbButton(segment, isFirst: index == 0, isLast: index == crumbSegments.count - 1)
+                    GeometryReader { geometry in
+                        let segments = crumbSegments
+                        let count = visibleCrumbCount(for: segments, availableWidth: geometry.size.width)
+                        Group {
+                            if count == segments.count {
+                                HStack(spacing: 2) {
+                                    ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                                        if index > 0 { crumbSeparator }
+                                        crumbButton(segment, isFirst: index == 0, isLast: index == segments.count - 1)
+                                    }
+                                }
+                            } else {
+                                collapsedPath(segments, visibleCount: count)
                             }
                         }
-                        .fixedSize(horizontal: true, vertical: false)
-
-                        ForEach(Array(stride(from: crumbSegments.count - 1, through: 1, by: -1)), id: \.self) { count in
-                            collapsedPath(visibleCount: count)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-
-                        // If even the final folder name is too long, truncate it while
-                        // keeping the overflow menu and edit button accessible.
-                        collapsedPath(visibleCount: 1)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -114,10 +114,28 @@ struct PathBarHost: View {
         }
     }
 
-    private func collapsedPath(visibleCount: Int) -> some View {
+    private func visibleCrumbCount(for segments: [Crumb], availableWidth: CGFloat) -> Int {
+        guard segments.count > 1 else { return segments.count }
+        let widths = segments.enumerated().map { index, segment in
+            let weight: NSFont.Weight = index == segments.count - 1 ? .semibold : .regular
+            let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: weight)
+            return ceil((segment.title as NSString).size(withAttributes: [.font: font]).width) + 24
+        }
+        if widths.reduce(16, +) <= availableWidth { return segments.count }
+        var occupied: CGFloat = 28
+        var count = 0
+        for width in widths.reversed() {
+            occupied += width
+            if occupied > availableWidth { break }
+            count += 1
+        }
+        return max(1, count)
+    }
+
+    private func collapsedPath(_ segments: [Crumb], visibleCount: Int) -> some View {
         HStack(spacing: 2) {
             Menu {
-                ForEach(Array(crumbSegments.enumerated()), id: \.offset) { _, segment in
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                     Button { model.selectFolder(segment.url) } label: {
                         Label(segment.title, systemImage: segment.symbol)
                     }
@@ -130,10 +148,10 @@ struct PathBarHost: View {
             .help(L("path.showAll", "显示完整路径"))
             .accessibilityLabel(L("path.showAll", "显示完整路径"))
             .accessibilityIdentifier("path.showAll")
-            .disabled(model.isCleanupView)
-            ForEach(Array(crumbSegments.suffix(visibleCount).enumerated()), id: \.offset) { index, segment in
+            .disabled(model.isCleanupView || model.isFileShelfView)
+            ForEach(Array(segments.suffix(visibleCount).enumerated()), id: \.offset) { index, segment in
                 crumbSeparator
-                crumbButton(segment, isFirst: false, isLast: index == min(visibleCount, crumbSegments.count) - 1)
+                crumbButton(segment, isFirst: false, isLast: index == visibleCount - 1)
             }
         }
     }
@@ -153,7 +171,7 @@ struct PathBarHost: View {
             .padding(.horizontal, 6).padding(.vertical, 3)
             .contentShape(Rectangle())
         }
-        .disabled(model.isCleanupView)
+        .disabled(model.isCleanupView || model.isFileShelfView)
         .buttonStyle(.borderless)
         .background(RoundedRectangle(cornerRadius: 4)
             .fill(isLast ? Color.accentColor.opacity(0.12) : .clear))
@@ -163,6 +181,9 @@ struct PathBarHost: View {
     struct Crumb { let title: String; let url: URL; let symbol: String }
 
     var crumbSegments: [Crumb] {
+        if model.isFileShelfView {
+            return [Crumb(title: model.windowSubtitle, url: URL(fileURLWithPath: "/"), symbol: "tray")]
+        }
         if model.isHomeView {
             return [Crumb(title: L("view.home", "主页"),
                           url: FileSystemService.realHomeDirectory(), symbol: "house.fill")]

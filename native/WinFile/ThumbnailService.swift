@@ -123,7 +123,7 @@ actor ThumbnailService {
                 QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, _ in
                     // One bitmap representation, rather than retaining a large multi-resolution NSImage.
                     continuation.resume(returning: ImageBox(image: rep.map {
-                        NSImage(cgImage: $0.cgImage, size: CGSize(width: pixels, height: pixels))
+                        NSImage(cgImage: $0.cgImage, size: .zero)
                     }))
                 }
                 if Task.isCancelled { QLThumbnailGenerator.shared.cancel(request) }

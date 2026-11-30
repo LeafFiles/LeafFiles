@@ -49,7 +49,7 @@ struct InspectorView: View {
     private func single(_ item: FileItem) -> some View {
         if item.url.isFileURL && !item.isDirectory && !item.isBundle {
             DisclosureGroup(L("inspector.contentPreview", "内容预览"), isExpanded: $showsContentPreview) {
-                InspectorQuickLook(url: item.url)
+                EmbeddedQuickLook(url: item.url)
                     .id(item.id + "-\(item.modified?.timeIntervalSince1970 ?? 0)")
                     .frame(height: 260)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -291,7 +291,7 @@ private struct InspectorFolderContents: View {
                 }.frame(maxHeight: 160)
                 if truncated { Text(L("inspector.folderLimited", "仅显示前 200 项")).foregroundStyle(.secondary) }
                 if let selectedFile {
-                    InspectorQuickLook(url: selectedFile).id(selectedFile).frame(height: 180)
+                    EmbeddedQuickLook(url: selectedFile).id(selectedFile).frame(height: 180)
                 }
             }.padding(.top, 6)
         }
@@ -311,15 +311,4 @@ private struct InspectorFolderContents: View {
             }
         }
     }
-}
-
-private struct InspectorQuickLook: NSViewRepresentable {
-    let url: URL
-    func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal)!
-        view.previewItem = url as NSURL
-        return view
-    }
-    func updateNSView(_ view: QLPreviewView, context: Context) { view.previewItem = url as NSURL }
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.previewItem = nil; view.close() }
 }

@@ -18,13 +18,13 @@ struct TabContentHost: View {
 
     /// 当前渲染的视图类型（供自动化验证内容区是否真的切换）
     static func renderedKind(for model: BrowserModel) -> String {
+        if model.isFileShelfView { return "fileShelf" }
         if model.isStorageCleanupView { return "storageCleanup" }
         if model.isWeChatCleanupView { return "wechatCleanup" }
         if model.isHomeView { return "home" }
         if model.isThisPCView { return "thisPC" }
         if model.isCategoryView { return "category:\(model.categoryFilter?.rawValue ?? "")" }
-        if model.layout == .icons { return "icons:\(model.currentDirectory?.lastPathComponent ?? "-")" }
-        return "details:\(model.currentDirectory?.lastPathComponent ?? "-")"
+        return "\(model.layout.rawValue):\(model.currentDirectory?.lastPathComponent ?? "-")"
     }
 
     /// 登记当前渲染的视图类型（供自动化验证内容区是否随导航切换）
@@ -48,12 +48,16 @@ struct TabContentHost: View {
         VStack(spacing: 0) {
             activityBanners
             content
-            if !model.isCleanupView {
+            if !model.isCleanupView && !model.isFileShelfView {
                 StatusBarView(engine: engine, model: model)
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .background(FileKeyboardShortcuts(model: model).frame(width: 0, height: 0))
+        .background {
+            if !model.isFileShelfView {
+                FileKeyboardShortcuts(model: model).frame(width: 0, height: 0)
+            }
+        }
         .onAppear { model.beginWatchingDirectory() }
         .onChange(of: model.currentDirectory) { _ in model.beginWatchingDirectory() }
         .sheet(item: $categoryForScanSettings) { category in
@@ -76,6 +80,8 @@ struct TabContentHost: View {
                 ThisPCView(engine: engine, manager: manager, tabModel: model)
             } else if model.isCleanupView {
                 CleanupHubView(model: model, dialog: $dialog)
+            } else if model.isFileShelfView {
+                FileShelfManagementView(model: model)
             } else if model.isAppDataView {
                 AppDataView(engine: engine, model: model)
             } else if case .androidDevice(let serial) = model.selection {
@@ -83,7 +89,8 @@ struct TabContentHost: View {
             } else if model.layout == .details {
                 FileTableView(engine: engine, model: model, dialog: $dialog)
             } else {
-                FileIconGridView(engine: engine, model: model, dialog: $dialog)
+                FileIconGridView(style: model.layout == .cards ? .cards : .icons, engine: engine, model: model, dialog: $dialog)
+                    .id(model.layout)
             }
             // 仅文件列表视图才显示空状态；自定义页面（主页/此电脑/应用数据/
             // 安卓设备/应用程序）不使用 displayedItems，否则会误报"此文件夹为空"
@@ -170,7 +177,7 @@ struct TabContentHost: View {
                 }.padding(8).background(.regularMaterial)
             }
             if let outcome = model.lastTransferOutcome,
-               !outcome.isMoving || !outcome.failures.isEmpty || outcome.cancelled {
+               model.isFileShelfView || !outcome.isMoving || !outcome.failures.isEmpty || outcome.cancelled {
                 FileTransferSummary(outcome: outcome, dismiss: { model.lastTransferOutcome = nil },
                                     openResult: model.openTransferResult, retry: model.retryFileTransfer)
             }

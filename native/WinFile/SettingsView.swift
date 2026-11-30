@@ -8,10 +8,12 @@ struct SettingsView: View {
     @State private var chooseFavorites = false
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var iconPreferences = AppIconPreferences.shared
+    @ObservedObject private var shelfPanel = FileShelfPanel.shared
     @AppStorage("StartFolderPath") private var startFolderPath: String = ""
     @AppStorage("ShowHiddenFiles") private var showHidden: Bool = false
     @AppStorage("ViewLayout") private var layoutRaw: String = ViewLayout.details.rawValue
-    @AppStorage("Settings.SelectedPane") private var selectedPane = "general"
+    @AppStorage(BrowserWindowCommands.settingsPaneKey) private var selectedPane = "general"
+    @AppStorage(FileReturnAction.preferenceKey) private var fileReturnAction: FileReturnAction = .rename
 
     var body: some View {
         GeometryReader { geometry in
@@ -19,6 +21,9 @@ struct SettingsView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     settingsNavigationItem("general", title: L("settings.general", "通用"), icon: "gearshape", compact: compact)
+                    settingsNavigationItem("shortcuts", title: L("settings.shortcuts", "快捷键"), icon: "keyboard", compact: compact)
+                    settingsNavigationItem(BrowserWindowCommands.fileShelfPane, title: L("shelf.title", "文件中转区"),
+                                           icon: "tray", compact: compact)
                     settingsNavigationItem("privacy", title: L("settings.privacy", "隐私与授权"), icon: "lock.shield", compact: compact)
                     settingsNavigationItem("sidebar", title: L("settings.sidebar.title", "侧边栏"), icon: "sidebar.left", compact: compact)
                     settingsNavigationItem("associations", title: L("settings.assoc.title", "默认打开方式"), icon: "arrow.up.forward.app", compact: compact)
@@ -34,6 +39,8 @@ struct SettingsView: View {
                 Divider()
                 Group {
                     switch selectedPane {
+                    case "shortcuts": keyboardShortcuts(compact: compact)
+                    case BrowserWindowCommands.fileShelfPane: fileShelfSettings(compact: compact)
                     case "privacy": privacy
                     case "sidebar": sidebarSettings
                     case "associations": associationsSettings
@@ -126,8 +133,8 @@ struct SettingsView: View {
                         Text("English").tag(AppLanguage.english)
                     }.labelsHidden().frame(width: 135)
                 }
-                settingsRow(L("icon.settings.label", "Dock 图标"), detail: L("icon.settings.hint", "仅在应用运行时改变 Dock 图标；启动台和访达显示绿色图标。"), compact: compact) {
-                    Picker(L("icon.settings.label", "Dock 图标"), selection: Binding(
+                settingsRow(L("icon.settings.label", "应用图标"), detail: L("icon.settings.hint", "切换时将重新启动 LeafFiles，并更新 Dock、启动台和访达图标。"), compact: compact) {
+                    Picker(L("icon.settings.label", "应用图标"), selection: Binding(
                         get: { iconPreferences.choice }, set: { iconPreferences.select($0) })) {
                         Text(L("icon.settings.original", "经典黄色")).tag(AppIconChoice.original)
                         Text(L("icon.settings.green", "绿色叶子")).tag(AppIconChoice.green)
@@ -135,8 +142,7 @@ struct SettingsView: View {
                 }
                 settingsRow(L("settings.layout", "默认视图"), compact: compact) {
                     Picker(L("settings.layout", "默认视图"), selection: $layoutRaw) {
-                        Text(L("layout.details", "详细信息")).tag(ViewLayout.details.rawValue)
-                        Text(L("layout.icons", "大图标")).tag(ViewLayout.icons.rawValue)
+                        ForEach(ViewLayout.allCases, id: \.self) { layout in Text(layout.title).tag(layout.rawValue) }
                     }.labelsHidden().frame(width: 135)
                 }
                 settingsRow(L("settings.showHidden", "显示隐藏文件"), compact: compact) {
@@ -153,6 +159,72 @@ struct SettingsView: View {
                     HStack {
                         Button(L("settings.choose", "选择…")) { chooseStartFolder = true }
                         Button(L("settings.clear", "清除")) { startFolderPath = "" }.disabled(startFolderPath.isEmpty)
+                    }
+                }
+            }
+            .padding(.horizontal, compact ? 16 : 32).padding(.vertical, 28)
+        }
+    }
+
+    private func keyboardShortcuts(compact: Bool) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L("settings.shortcuts", "快捷键")).font(.title3.weight(.semibold))
+                    .padding(.bottom, 18)
+                Divider()
+                settingsRow(L("settings.shortcuts.return", "文件列表中的回车键"),
+                            detail: L("settings.shortcuts.return.hint", "数字键盘的 Enter 键使用相同设置。"), compact: compact) {
+                    Picker(L("settings.shortcuts.return", "文件列表中的回车键"), selection: $fileReturnAction) {
+                        ForEach(FileReturnAction.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.labelsHidden().frame(width: 170)
+                }
+                settingsRow(L("settings.shortcuts.open", "打开所选项目"), compact: compact) { Text("⌘O / ⌘↓") }
+                settingsRow(L("settings.shortcuts.rename", "重命名所选项目"), compact: compact) { Text("F2") }
+            }
+            .padding(.horizontal, compact ? 16 : 32).padding(.vertical, 28)
+        }
+    }
+
+    private func fileShelfSettings(compact: Bool) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L("shelf.title", "文件中转区")).font(.title3.weight(.semibold))
+                    .padding(.bottom, 18)
+                Divider()
+                settingsRow(L("shelf.presentation", "中转区显示方式"), compact: compact) {
+                    Picker(L("shelf.presentation", "中转区显示方式"), selection: $shelfPanel.presentation) {
+                        ForEach(FileShelfPresentation.allCases) { Text($0.title).tag($0) }
+                    }.labelsHidden().frame(width: 155)
+                }
+                if shelfPanel.presentation == .side {
+                    settingsRow(L("shelf.dock", "停靠位置"),
+                                detail: L("shelf.dock.hint", "拖动抽屉标题栏，松手后吸附到最近的屏幕侧边。"), compact: compact) {
+                        Picker(L("shelf.dock", "停靠位置"), selection: $shelfPanel.edge) {
+                            ForEach(FileShelfEdge.allCases) { Text($0.title).tag($0) }
+                        }.labelsHidden().frame(width: 155)
+                    }
+                    settingsRow(L("shelf.grip.length", "侧边白条长度"),
+                                detail: L("shelf.grip.hint", "单击展开，上下拖动调整位置，也可拖入文件。"), compact: compact) {
+                        HStack(spacing: 8) {
+                            Slider(value: $shelfPanel.sideHandleLength, in: FileShelfEdge.handleLengths, step: 10) {
+                                Text(L("shelf.grip.length", "侧边白条长度"))
+                            }
+                            .labelsHidden().frame(width: 96)
+                            .accessibilityIdentifier("shelf.side.length")
+                            Text(L("shelf.grip.points", "%d 点", Int(shelfPanel.sideHandleLength)))
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    settingsRow(L("shelf.edge.title", "从屏幕边缘打开中转区"),
+                                detail: L("shelf.edge.hint", "点击屏幕边缘的中转区把手即可打开。开启后，指针停在把手上也会展开。"), compact: compact) {
+                        Toggle(L("shelf.edge.title", "从屏幕边缘打开中转区"), isOn: $shelfPanel.sideHover)
+                            .labelsHidden().toggleStyle(.switch)
+                    }
+                } else {
+                    settingsRow(L("shelf.notch.hover", "悬停展开刘海中转站"),
+                                detail: L("shelf.notch.hint", "指针移入刘海即可展开，关闭后仍可单击。拖入文件时，看到提示后松手即可加入。无刘海的屏幕可使用顶部中转条。"), compact: compact) {
+                        Toggle(L("shelf.notch.hover", "悬停展开刘海中转站"), isOn: $shelfPanel.notchHover)
+                            .labelsHidden().toggleStyle(.switch)
                     }
                 }
             }

@@ -344,16 +344,11 @@ struct FileTableView: View {
         let viewItem = NSMenuItem(title: L("menu.layout", "视图方式"), action: nil, keyEquivalent: "")
         viewItem.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         let viewMenu = NSMenu()
-        let details = ClosureMenuItem(title: L("layout.details", "详细信息"), closure: { [weak model] in
-            model?.setLayout(.details)
-        })
-        details.state = model.layout == .details ? .on : .off
-        viewMenu.addItem(details)
-        let icons = ClosureMenuItem(title: L("layout.icons", "大图标"), closure: { [weak model] in
-            model?.setLayout(.icons)
-        })
-        icons.state = model.layout == .icons ? .on : .off
-        viewMenu.addItem(icons)
+        for layout in ViewLayout.allCases {
+            let option = ClosureMenuItem(title: layout.title, closure: { [weak model] in model?.setLayout(layout) })
+            option.state = model.layout == layout ? .on : .off
+            viewMenu.addItem(option)
+        }
         viewItem.submenu = viewMenu
         menu.addItem(viewItem)
 
@@ -391,34 +386,8 @@ struct FileTableView: View {
 
 // MARK: - 大图标网格
 
-/// Drag updates are transient and must not invalidate the entire SwiftUI grid.
-@MainActor
-final class IconGridDragState {
-    var isLocal = false
-    var isMove = false
-    var destination: URL?
-    var showsMoveIndicator = false
-    var nativeActive = false
-    var nativeExitGeneration: UInt64 = 0
-    var nextGeometrySample: TimeInterval = 0
-    private var preparedSequence: Int?
-    private var preparedDestination: URL?
-    private var preparedLocal = false
-
-    func capturePrepared(sequence: Int) {
-        preparedSequence = sequence
-        preparedDestination = destination
-        preparedLocal = isLocal
-    }
-
-    func takePrepared(sequence: Int) -> (destination: URL?, isLocal: Bool)? {
-        guard preparedSequence == sequence else { return nil }
-        preparedSequence = nil
-        return (preparedDestination, preparedLocal)
-    }
-}
-
 struct FileIconGridView: View {
+    var style: IconGridStyle = .icons
     @ObservedObject private var localization = Localization.shared
     @ObservedObject var engine: FSEngine
     @ObservedObject var model: BrowserModel
@@ -440,7 +409,9 @@ struct FileIconGridView: View {
         let all = UserDefaults.standard.dictionary(forKey: IconPositionStorage.key) as? [String: [String: [Double]]] ?? [:]
         iconPositions = (all[positionKey] ?? [:]).reduce(into: [:]) { result, pair in
             if pair.value.count == 2, pair.value[0].isFinite, pair.value[1].isFinite {
-                result[pair.key] = CGPoint(x: min(100_000, max(0, pair.value[0])), y: min(100_000, max(0, pair.value[1])))
+                let scale = style.storedPositionScale
+                result[pair.key] = CGPoint(x: min(100_000, max(0, pair.value[0] * scale.width)),
+                                           y: min(100_000, max(0, pair.value[1] * scale.height)))
             }
         }
     }
@@ -449,11 +420,12 @@ struct FileIconGridView: View {
         guard canArrange, let current = model.currentDirectory,
               FileItem.canonicalID(for: url.deletingLastPathComponent()) == FileItem.canonicalID(for: current),
               model.displayedItems.contains(where: { $0.id == FileItem.canonicalID(for: url) }) else { return }
-        let x = min(100_000, max(0, point.x + scrollOffset.x - 52))
-        let y = min(100_000, max(0, point.y + scrollOffset.y - 53))
+        let x = min(100_000, max(0, point.x + scrollOffset.x - (style.columnPitch - 10) / 2))
+        let y = min(100_000, max(0, point.y + scrollOffset.y - (style.pitch - 10) / 2))
         iconPositions[FileItem.canonicalID(for: url)] = CGPoint(x: x, y: y)
         var all = UserDefaults.standard.dictionary(forKey: IconPositionStorage.key) as? [String: [String: [Double]]] ?? [:]
-        all[positionKey] = iconPositions.mapValues { [Double($0.x), Double($0.y)] }
+        let scale = style.storedPositionScale
+        all[positionKey] = iconPositions.mapValues { [$0.x / scale.width, $0.y / scale.height] }
         UserDefaults.standard.set(all, forKey: IconPositionStorage.key)
     }
 
@@ -463,7 +435,7 @@ struct FileIconGridView: View {
     }
 
     var body: some View {
-        NativeIconGrid(items: model.displayedItems, selectedIDs: model.selectedIDs, cutIDs: model.cutItemIDs,
+        NativeIconGrid(style: style, items: model.displayedItems, selectedIDs: model.selectedIDs, cutIDs: model.cutItemIDs,
             onSelectionChange: { model.selectedIDs = $0 },
             positions: canArrange ? iconPositions : [:], onScrollOffset: { offset in
                 if scrollOffset != offset { scrollOffset = offset }
@@ -651,7 +623,7 @@ struct FileIconGridView: View {
     }
 
     private func tile(for item: FileItem) -> some View {
-        FileTile(item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id))
+        FileTile(style: style, item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id))
             // 图标视图没有 NSTableView，双击通过标记交给窗口级鼠标监听处理
             .background(
                 FileTileMarker(item: item) {
@@ -821,6 +793,9 @@ struct FileItemContextMenu: View {
 
     var body: some View {
         Button(WLocalizedString("action.open", comment: "打开")) { model.openSelection() }
+        if !sidebarTargets.isEmpty, sidebarTargets.allSatisfy({ $0.url.isFileURL }) {
+            Button(L("shelf.add", "加入文件中转区")) { FileShelfStore.shared.add(sidebarTargets.map(\.url)) }
+        }
         if !sidebarFolders.isEmpty {
             let alreadyAdded = sidebarFolders.allSatisfy { engine.containsFolder($0.url) }
             Button(alreadyAdded ? L("sidebar.add.already", "已在侧边栏")
@@ -929,6 +904,7 @@ struct FileItemContextMenu: View {
 }
 
 struct FileTile: View {
+    let style: IconGridStyle
     @ObservedObject private var localization = Localization.shared
     let item: FileItem
     let selected: Bool
@@ -936,8 +912,8 @@ struct FileTile: View {
     @ObservedObject private var defaultApps = DefaultAppService.shared
 
     var body: some View {
-        NativeFileTile(item: item, selected: selected, badge: badge, isCut: isCut)
-        .frame(maxWidth: .infinity, minHeight: IconGridMetrics.pitch - 10, maxHeight: IconGridMetrics.pitch - 10)
+        NativeFileTile(style: style, item: item, selected: selected, badge: badge, isCut: isCut)
+        .frame(maxWidth: .infinity, minHeight: style.pitch - 10, maxHeight: style.pitch - 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(item.name + " " + (item.isContainer ? item.typeDescription : item.sizeText)))

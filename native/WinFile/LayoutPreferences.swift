@@ -91,22 +91,35 @@ final class TableColumnPreferences: NSObject {
     }
 }
 
+enum IconGridStyle {
+    case icons, cards
+
+    var pitch: CGFloat { self == .cards ? 158 : 116 }
+    var columnPitch: CGFloat { self == .cards ? 156 : 114 }
+    // Store free placement in the original icon grid's coordinate system.
+    var storedPositionScale: CGSize {
+        CGSize(width: columnPitch / Self.icons.columnPitch, height: pitch / Self.icons.pitch)
+    }
+}
+
 /// Shared geometry for a windowed icon grid. Only the viewport plus two spare
 /// rows at either end create tile views; content height remains stable while scrolling.
 struct IconGridMetrics {
     static let padding: CGFloat = 14
-    static let pitch: CGFloat = 116
+    let style: IconGridStyle
+    var pitch: CGFloat { style.pitch }
     let count: Int
     let columns: Int
-    init(count: Int, width: CGFloat) {
+    init(count: Int, width: CGFloat, style: IconGridStyle = .icons) {
+        self.style = style
         self.count = max(0, count)
-        columns = max(1, min(8, Int(max(0, width - Self.padding * 2 + 10) / 114)))
+        columns = max(1, min(8, Int(max(0, width - Self.padding * 2 + 10) / style.columnPitch)))
     }
     var rows: Int { (count + columns - 1) / columns }
-    var height: CGFloat { CGFloat(rows) * Self.pitch + Self.padding * 2 }
+    var height: CGFloat { CGFloat(rows) * pitch + Self.padding * 2 }
     func visibleRows(offset: CGFloat, viewport: CGFloat) -> Range<Int> {
-        let start = min(rows, max(0, Int(max(0, offset - Self.padding) / Self.pitch) - 2))
-        let end = min(rows, max(start, Int(ceil((max(0, offset) + max(0, viewport)) / Self.pitch)) + 2))
+        let start = min(rows, max(0, Int(max(0, offset - Self.padding) / pitch) - 2))
+        let end = min(rows, max(start, Int(ceil((max(0, offset) + max(0, viewport)) / pitch)) + 2))
         return start..<end
     }
     func indices(row: Int) -> Range<Int> {
@@ -116,8 +129,8 @@ struct IconGridMetrics {
     /// Only rows whose cells may touch the selection rectangle need testing.
     func candidateRows(intersecting rect: CGRect) -> Range<Int> {
         guard rows > 0, !rect.isEmpty, rect.maxY > Self.padding else { return 0..<0 }
-        let first = max(0, min(rows, Int(floor((rect.minY - Self.padding) / Self.pitch))))
-        let end = max(first, min(rows, Int(floor((rect.maxY - Self.padding) / Self.pitch)) + 1))
+        let first = max(0, min(rows, Int(floor((rect.minY - Self.padding) / pitch))))
+        let end = max(first, min(rows, Int(floor((rect.maxY - Self.padding) / pitch)) + 1))
         return first..<end
     }
 }

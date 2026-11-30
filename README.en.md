@@ -46,7 +46,16 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 As of October 26, 2026, the recent fixes have passed regression checks, with no obvious issues found in local use. LeafFiles will stay focused on browsing, organizing and managing files. Future work will prioritize interface improvements, performance and bug fixes; unrelated features are outside the project’s scope. Please report any issues on [GitHub](https://github.com/LeafFiles/LeafFiles/issues).
 
-## What’s new in v2.6.0
+## What’s new in v2.8.0
+
+- Collect files in the File Shelf side drawer or at the top of the screen, then copy, move or share them.
+- Search plain-text contents with highlighted matches and add multiple results to the shelf.
+- Browse larger photo and PDF covers in Cards view. See mounted network locations and connection status in the sidebar.
+- Return renames by default and can be set to open items in Settings. Changing the app icon preserves its Dock reference.
+
+See the [v2.8.0 release notes](docs/releases/v2.8.0.md).
+
+### v2.6.0 update
 
 - Drag to select files in list and icon views. The first row stays visible when dragging toward the header, and Delete moves the selected files to the Trash.
 - Choose and remember a default app inside LeafFiles. Preview files and folder contents in the inspector, and extract selected members of an archive.
@@ -149,7 +158,7 @@ See the [v2.2.0 release notes](docs/releases/v2.2.0.md), [release QA record](doc
 | --- | --- |
 | **Tabs** | Multiple tabs per window, each with its own directory, history, sort order and selection. `⌘T` to open, `⌘W` to close, right-click for "Close Others / Duplicate Tab". Use the split button to view two tabs side by side as a group. Opening or switching to another tab leaves the pair intact. |
 | **Path bar** | Breadcrumb of the current path; double-click to type. Supports `~`. Live suggestions while typing: `Tab` to complete, `↑↓` to move, `Enter` to go |
-| **Two views** | Detail table (sortable by name / date / type / size) and a large icon grid |
+| **File views** | Choose Details, Icons, or Cards in the toolbar view menu. Icons uses a compact grid. Cards shows larger photo and PDF previews. |
 | **Categories** | 15 types — images, video, music, documents, spreadsheets, presentations, PDF, archives, code, ebooks, design assets, databases, fonts, disk images, executables — each with a count badge |
 | **Search** | Dedicated native search sheet with an in-app scope picker, combined name/type/extension/size/date filters, cancellation and result location in a new tab |
 | **Languages** | Follows system language by default. Choose Simplified Chinese or English in Settings → General → Language; changes apply immediately and persist. Unsupported system languages fall back to English |
@@ -244,13 +253,13 @@ Use the top-left sidebar button to hide or show the entire left menu; expanding 
 
 ### Tabs, search and file organization
 
-- In the active LeafFiles window, use ⌘A to select files, Delete or ⌘Delete to move them to Trash after confirmation, ⌘O or ⌘↓ to open, Space to preview, and ⌘C / ⌘V to copy and paste. To move local files or folders, copy them, open the destination and press ⌥⌘V. Text fields retain their editing shortcuts; Android deletion still requires permanent-deletion confirmation.
+- In the file list, press Return or F2 to rename a single selected item, or ⌘O or ⌘↓ to open. To make Return open items, go to Settings → Keyboard Shortcuts. Use ⌘A to select files, Delete or ⌘Delete to move them to Trash after confirmation, Space to preview, and ⌘C / ⌘V to copy and paste. To move local files or folders, copy them, open the destination and press ⌥⌘V. Text fields retain their editing shortcuts; Android deletion still requires permanent-deletion confirmation.
 - In icon view, drag a local item to empty space to arrange it freely. Positions are saved per folder in LeafFiles; use the background menu to reset them. Dropping onto a subfolder still moves files, and list view keeps its normal sort order.
 - Sidebar and inspector visibility are remembered. Cut files and folders show a scissors badge until the clipboard changes or the move completes.
 - The tab dropdown handles overflow while keeping the active tab visible. Pin tabs through their context menu or the dropdown. Reopen up to 20 recently closed tabs during the current run with the menu or `⌘⇧T`.
 - Drag a tab onto another to reorder it, or use Move Tab Left / Right in its context menu. Pinned tabs remain before unpinned tabs and can be reordered within their own group. The order is saved with the session. The tab context menu can also move a tab to a new window or merge other windows into the current window while preserving browsing state.
 - Sort order, view mode and hidden-file visibility are independent per tab. Session restore reapplies searches, size/date conditions, WeChat filters and pinned tabs. Up to 30 tabs are saved, including the active tab.
-- `⌘F`, the top toolbar search button, the filter button beside folder search, or **File Organization Tools → Advanced Search** opens a dedicated LeafFiles search sheet. Choose the scope in-app and combine names, entry kinds, categories, extensions, sizes and modification dates. Names are optional when filters are active; date ranges include the whole selected day. Search can be limited to the current level or include subfolders and hidden files. Results support sorting, double-click opening, path copying and location in a new tab without changing the original tab’s filters.
+- `⌘F`, the top toolbar search button, the filter button beside folder search, or **File Organization Tools → Advanced Search** opens a dedicated LeafFiles search sheet. Choose the scope in-app and combine names, entry kinds, categories, extensions, sizes and modification dates. Enable **Include contents** to also match text inside plain text files up to 2 MB, including Markdown, CSV and code. Content matches show an excerpt beneath the file name, with the search term highlighted. Select multiple results to add them to the File Shelf. Names are optional when filters are active; date ranges include the whole selected day. Search can be limited to the current level or include subfolders and hidden files. Results support sorting, double-click opening, path copying and location in a new tab without changing the original tab’s filters.
 - Select multiple local items and choose **Batch Rename** to preview replacements, prefixes, suffixes and numbering while preserving file extensions. Conflicts, invalid names and selections containing both folders and their contents are rejected. Existing files are never replaced; external conflicts trigger rollback attempts. Completed batches support `⌘Z` undo.
 - **Find Duplicate Files** groups candidates by size, then hashes their complete contents with SHA-256. Symbolic links, package contents and hard links to the same file are skipped. The initial limit is 200,000 entries; cancellation, limits, unreadable files and changed files are reported. Preview results or open their containing folders in new tabs. Nothing is deleted automatically; redundant size describes logical bytes.
 - WeChat storage cards and common filters remain visible. **Scan Details and Storage Breakdown** shows sources, access problems and type/month distributions. Click a group to filter it; the page also shows the last completed scan time.

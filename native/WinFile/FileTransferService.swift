@@ -128,6 +128,7 @@ enum FileTransferService {
 
     static func transfer(_ items: [FileItem], to directory: URL, mode: FSEngine.TransferMode,
                          token: ScanCancellation, uuClipboardDirectory: URL = uuRemoteClipboardDirectory,
+                         checkSource: (FileItem) -> Bool = { _ in true },
                          onProgress: @escaping (FileTransferProgress) -> Void) -> FileTransferOutcome {
         var outcome = FileTransferOutcome(destination: directory, isMoving: mode == .move)
         var progress = FileTransferProgress(total: items.count, isMoving: mode == .move)
@@ -136,6 +137,7 @@ enum FileTransferService {
         var complete = true
         for item in items {
             if token.isCancelled { break }
+            guard checkSource(item) else { complete = false; continue }
             if item.isDirectory && !item.isSymlink {
                 let size = FileSystemService.directorySize(item.url, cancelled: { token.isCancelled })
                 sizes[item.id] = size.bytes; complete = complete && size.isComplete
@@ -149,6 +151,7 @@ enum FileTransferService {
             progress.currentName = item.name
             onProgress(progress)
             do {
+                guard checkSource(item) else { throw FSError.notFound(item.url) }
                 if isUURemoteMarker(item, clipboardDirectory: uuClipboardDirectory) {
                     guard mode == .copy else { throw TransferError.uuRemoteMove }
                     // UU watches for this exact marker in the final folder and writes the

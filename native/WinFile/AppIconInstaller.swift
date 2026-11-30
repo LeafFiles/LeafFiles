@@ -1,9 +1,17 @@
 import AppKit
+import Darwin
 import Foundation
 import Security
 
-/// Installs the separately signed icon variant without modifying a signed bundle.
+enum AppIconChoice: String {
+    case original, green
+    static let preferenceKey = "Appearance.DockIcon.v1"
+}
+
+/// Installs the separately signed icon variant while keeping the Dock bookmark valid.
 @MainActor enum AppIconInstaller {
+    static let skipAutomaticRestoreArgument = "-LeafFilesSkipIconRestore"
+
     enum Failure: LocalizedError {
         case busy, missingVariant, invalidVariant, notWritable
         var errorDescription: String? {
@@ -27,7 +35,7 @@ import Security
         let fm = FileManager.default
         let app = Bundle.main.bundleURL.standardizedFileURL
         let parent = app.deletingLastPathComponent()
-        guard fm.isWritableFile(atPath: parent.path) else { throw Failure.notWritable }
+        guard fm.isWritableFile(atPath: parent.path), fm.isWritableFile(atPath: app.path) else { throw Failure.notWritable }
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         guard build.range(of: "^[0-9]+$", options: .regularExpression) != nil else { throw Failure.invalidVariant }
         let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -59,25 +67,72 @@ import Security
               run("/usr/bin/codesign", ["--verify", "--deep", "--strict", source.path]),
               hasSameSigningRequirement(source, as: app) else { throw Failure.invalidVariant }
 
-        let backup = stage.appendingPathComponent("previous.app")
-        let shell = """
-        while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done
-        if /bin/mv "$2" "$3" && /bin/mv "$4" "$2"; then
-          /usr/bin/touch "$2"
-          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$2" >/dev/null 2>&1 || true
-          if /usr/bin/open "$2"; then exit 0; fi
-          /bin/mv "$2" "$4" || exit 1
-        fi
-        /bin/mv "$3" "$2" 2>/dev/null || true
-        /usr/bin/open "$2" >/dev/null 2>&1 || true
-        exit 1
-        """
+        guard let executable = candidate.executableURL else { throw Failure.invalidVariant }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", shell, "icon-switch", String(ProcessInfo.processInfo.processIdentifier), app.path, backup.path, source.path]
+        process.executableURL = executable
+        process.arguments = ["--install-icon-variant", String(ProcessInfo.processInfo.processIdentifier), app.path]
         try process.run()
         scheduled = true
         return true
+    }
+
+    static func installPreparedVariant(_ arguments: ArraySlice<String>) -> Bool {
+        guard arguments.count == 2, let pid = arguments.first.flatMap(Int32.init), pid > 0,
+              let path = arguments.last else { return false }
+        let candidate = Bundle.main.bundleURL.standardizedFileURL.resolvingSymlinksInPath()
+        let app = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+        let stage = candidate.deletingLastPathComponent()
+        guard stage.lastPathComponent.hasPrefix(".leaffiles-icon-"),
+              stage.deletingLastPathComponent() == app.deletingLastPathComponent() else { return false }
+
+        var canRemoveStage = true
+        defer { if canRemoveStage { try? FileManager.default.removeItem(at: stage) } }
+        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        while kill(pid, 0) == 0 {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+
+        let choice = installedChoice()
+        do {
+            try exchangeContents(of: app, with: candidate)
+        } catch {
+            NSLog("LeafFiles icon switch failed: %@", error.localizedDescription)
+            _ = registerAndOpen(app, recovering: true)
+            return false
+        }
+        let defaults = UserDefaults.standard
+        let previousChoice = defaults.object(forKey: AppIconChoice.preferenceKey)
+        defaults.set(choice.rawValue, forKey: AppIconChoice.preferenceKey)
+        defaults.synchronize()
+        if registerAndOpen(app) { return true }
+
+        do {
+            try exchangeContents(of: app, with: candidate)
+            defaults.set(previousChoice, forKey: AppIconChoice.preferenceKey)
+            defaults.synchronize()
+            _ = registerAndOpen(app, recovering: true)
+        } catch {
+            canRemoveStage = false
+            NSLog("LeafFiles icon switch could not be rolled back: %@", error.localizedDescription)
+        }
+        return false
+    }
+
+    static func exchangeContents(of app: URL, with candidate: URL) throws {
+        // Dock bookmarks track the original .app directory. Swap the signed
+        // contents atomically so that directory keeps its filesystem identity.
+        let installed = app.appendingPathComponent("Contents", isDirectory: true)
+        let replacement = candidate.appendingPathComponent("Contents", isDirectory: true)
+        guard renameatx_np(AT_FDCWD, installed.path, AT_FDCWD, replacement.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private static func registerAndOpen(_ app: URL, recovering: Bool = false) -> Bool {
+        _ = run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", app.path])
+        let arguments = recovering ? [app.path, "--args", skipAutomaticRestoreArgument] : [app.path]
+        return run("/usr/bin/open", arguments)
     }
 
     private static func run(_ executable: String, _ arguments: [String]) -> Bool {

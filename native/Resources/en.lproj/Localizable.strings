@@ -82,6 +82,7 @@
 "column.size" = "Size";
 
 "layout.details" = "Details";
+"layout.cards" = "Cards";
 "layout.icons" = "Icons";
 
 "menu.newFolder" = "New Folder";
@@ -1034,6 +1035,9 @@
 // Independent file search
 "search.windowTitle" = "Search Files";
 "search.unreadable" = "%d locations could not be read; results may be incomplete.";
+"search.includeText" = "Include contents";
+"search.textPlaceholder" = "Enter a name or text to find";
+"search.textHint" = "Matches names and the contents of plain text files up to 2 MB.";
 "search.rulesHint" = "All filters apply together. Searches file names, not file contents.";
 "search.stop" = "Stop";
 "search.reset" = "Reset Filters";
@@ -1244,6 +1248,13 @@
 
 "action.moveHere" = "Move Items Here";
 "menu.openSelection" = "Open Selected Items / Choose Folder…";
+"settings.shortcuts" = "Keyboard Shortcuts";
+"settings.shortcuts.return" = "Return key in the file list";
+"settings.shortcuts.return.hint" = "This also applies to the numeric keypad’s Enter key.";
+"settings.shortcuts.return.rename" = "Rename (Finder)";
+"settings.shortcuts.return.open" = "Open Selected Items";
+"settings.shortcuts.open" = "Open selected items";
+"settings.shortcuts.rename" = "Rename selected item";
 
 "icon.resetPositions" = "Reset Icon Positions";
 "category.settings.title" = "Category Scan";
@@ -1376,3 +1387,71 @@
 "rename.example.baseValue" = "Photo";
 "rename.example.reset" = "Clear Rules";
 "rename.ruleOrder" = "Replacement runs first, then numbering and any prefix or suffix. File extensions are preserved.";
+
+/* Network locations, split view and file shelf */
+"network.locations" = "Network Locations";
+"network.location" = "Network share";
+"network.disconnected" = "The network location “%@” is disconnected or temporarily unavailable. Reconnect and try again.";
+"split.menu" = "Split View";
+"split.stacked" = "Top and Bottom Split";
+"split.newSideBySide" = "New Tab in a Side-by-Side Split";
+"split.newStacked" = "New Tab in a Top and Bottom Split";
+"split.existingTab" = "Split with an Existing Tab";
+"split.divider" = "Split View Divider";
+"shelf.title" = "File Shelf";
+"shelf.count" = "File Shelf (%d)";
+"shelf.add" = "Add to File Shelf";
+"shelf.presentation" = "File Shelf Appearance";
+"shelf.settings" = "File Shelf Settings…";
+"shelf.manage" = "Manage File Shelf";
+"shelf.clear" = "Clear File Shelf";
+"shelf.clearConfirm" = "Clear";
+"shelf.clearHint" = "This removes every item from the shelf. The original files stay where they are.";
+"shelf.actions" = "Actions for Selected Items";
+"shelf.originalFolder" = "Containing Folder";
+"shelf.status" = "Status";
+"shelf.checking" = "Checking";
+"shelf.missing" = "Unavailable";
+"shelf.copyTo" = "Copy To…";
+"shelf.moveTo" = "Move To…";
+"shelf.transferBusy" = "Wait for the current file operation to finish.";
+"shelf.dock" = "Dock Position";
+"shelf.dock.hint" = "Drag the drawer’s title bar and release to snap it to the nearest side of the screen.";
+"shelf.grip.length" = "Side Handle Length";
+"shelf.grip.hint" = "Click to expand, drag up or down to reposition, or drop files on the handle.";
+"shelf.grip.points" = "%d pt";
+"shelf.presentation.side" = "Side Drawer";
+"shelf.presentation.notch" = "Notch Shelf";
+"shelf.notch.hover" = "Expand the Notch Shelf on Hover";
+"shelf.notch.hint" = "Move the pointer into the notch to expand, or click it. When dragging files, release them once the drop hint appears. On displays without a notch, use the shelf handle at the top.";
+"shelf.notch.drop" = "Release to add to File Shelf";
+"shelf.notch.adding" = "Adding to File Shelf…";
+"shelf.notch.added" = "Added to File Shelf · %d items";
+"shelf.notch.addedPartial" = "Added %d items, skipped %d";
+"shelf.notch.alreadyAdded" = "Files are already on the shelf";
+"shelf.expand" = "Expand File Shelf";
+"shelf.collapse" = "Collapse File Shelf";
+"shelf.edge.off" = "Off";
+"shelf.edge.left" = "Left Screen Edge";
+"shelf.edge.right" = "Right Screen Edge";
+"shelf.edge.title" = "Open File Shelf from the Screen Edge";
+"shelf.edge.hint" = "Click the handle at the screen edge to open the shelf. Enabling this option also opens it when you pause over the handle.";
+"shelf.referenceHint" = "Drag files here or add them from the context menu. The shelf stores file references.";
+"shelf.empty" = "Drop files or folders here";
+"shelf.emptyHint" = "You can also add files from their context menu.";
+"shelf.items" = "%d items";
+"shelf.selection" = "%d selected";
+"shelf.search" = "Search by Filename";
+"shelf.clearSearch" = "Clear Search";
+"shelf.noMatches" = "No matching files";
+"shelf.clearSelection" = "Clear Selection";
+"shelf.share" = "Share Selected Files";
+"shelf.unavailable" = "Source moved, changed identity or is temporarily unavailable";
+"shelf.skipped" = "%d items could not be read or exceeded the shelf limit.";
+"shelf.remove" = "Remove from Shelf";
+"shelf.removeSelection" = "Remove Selected from Shelf";
+"shelf.removeHint" = "Removes the selected shelf entries. The original files stay where they are.";
+"shelf.destination" = "Destination: %@";
+"shelf.noDestination" = "Open a destination folder in LeafFiles";
+"shelf.copyHere" = "Copy to Destination";
+"shelf.moveHere" = "Move to Destination";

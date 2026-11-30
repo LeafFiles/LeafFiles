@@ -31,6 +31,7 @@ final class WinFileTab: ObservableObject, Identifiable {
         case .thisPC: return "pc"
         case .applications: return "square.grid.2x2.fill"
         case .appData: return "shippingbox.fill"
+        case .fileShelf: return "tray.fill"
         case .storageCleanup: return "externaldrive.badge.minus"
         case .weChatCleanup: return "externaldrive.badge.minus"
         case .androidDevice: return "candybarphone"

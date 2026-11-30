@@ -12,6 +12,8 @@ final class ScanCancellation: @unchecked Sendable {
 
 struct FileScanReport {
     var items: [FileItem] = []
+    var searchRoot: URL?
+    var excerpts: [String: String] = [:]
     var limitReached = false
     var depthLimited = false
     var visitLimitReached = false
@@ -179,13 +181,34 @@ enum FileSystemService {
     static func searchReport(under root: URL, matching text: String, limit: Int = 400,
                              entryLimit: Int = 100_000, showHidden: Bool = false,
                              criteria: FileSearchCriteria = FileSearchCriteria(),
-                             recursive: Bool = true,
+                             recursive: Bool = true, includeText: Bool = false,
                              progress: (Int) -> Void = { _ in },
                              cancelled: () -> Bool = { false }) -> FileScanReport {
         guard (!text.isEmpty || criteria.isActive), criteria.isValid else { return FileScanReport() }
-        var report = scanFiles(under: [root.standardizedFileURL.resolvingSymlinksInPath()], depth: recursive ? Int.max : 0, limit: limit, entryLimit: entryLimit,
-                         showHidden: showHidden, cancelled: cancelled, progress: progress) {
-            (text.isEmpty || $0.name.localizedCaseInsensitiveContains(text)) && criteria.matches($0)
+        var excerpts: [String: String] = [:]
+        var readFailures = 0
+        let directory = root.standardizedFileURL.resolvingSymlinksInPath()
+        var report = scanFiles(under: [directory], depth: recursive ? Int.max : 0, limit: limit, entryLimit: entryLimit,
+                         showHidden: showHidden, cancelled: cancelled, progress: progress) { item in
+            guard criteria.matches(item) else { return false }
+            if text.isEmpty || item.name.localizedCaseInsensitiveContains(text) { return true }
+            guard includeText, !item.isContainer, (item.size ?? 0) <= EditableTextFile.sizeLimit,
+                  EditableTextFile.supports(item.url) else { return false }
+            do {
+                guard let excerpt = try EditableTextFile.matchingExcerpt(in: item.url, query: text) else { return false }
+                excerpts[item.id] = excerpt
+                return true
+            } catch is FileProcessingError {
+                return false // Unsupported encodings, non-regular files and files over the size limit.
+            } catch {
+                readFailures += 1
+                return false
+            }
+        }
+        report.searchRoot = directory
+        report.inaccessibleCount += readFailures
+        if !excerpts.isEmpty {
+            for item in report.items { report.excerpts[item.id] = excerpts[item.id] }
         }
         // A deliberately shallow search has completed its requested scope.
         if !recursive { report.depthLimited = false }

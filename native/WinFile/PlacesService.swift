@@ -5,6 +5,49 @@ import AppKit
 import Darwin
 import Foundation
 
+struct MountedNetworkLocation: Identifiable, Equatable {
+    let url: URL
+    let fileSystem: String
+    var id: String { url.path }
+    var name: String { url.lastPathComponent }
+
+    func contains(_ target: URL) -> Bool {
+        guard target.isFileURL else { return false }
+        let path = target.standardizedFileURL.path
+        return path == id || path.hasPrefix(id + "/")
+    }
+
+    static func snapshot() -> [Self]? {
+        // Read the cached kernel mount table without contacting network servers.
+        let count = getfsstat(nil, 0, MNT_NOWAIT)
+        guard count > 0 else { return nil }
+        var mounts = Array(repeating: statfs(), count: Int(count) + 16)
+        let size = Int32(mounts.count * MemoryLayout<statfs>.stride)
+        let filled = getfsstat(&mounts, size, MNT_NOWAIT)
+        guard filled > 0 else { return nil }
+        return mounts.prefix(Int(filled)).compactMap { mount -> Self? in
+            guard mount.f_flags & UInt32(MNT_LOCAL | MNT_DONTBROWSE) == 0 else { return nil }
+            let fileSystem = withUnsafeBytes(of: mount.f_fstypename) {
+                String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            let path = withUnsafeBytes(of: mount.f_mntonname) {
+                String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            guard path.hasPrefix("/"), path != "/", fileSystem != "autofs" else { return nil }
+            return Self(url: URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL, fileSystem: fileSystem)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    static func isConnectionError(_ error: NSError) -> Bool {
+        if error.domain == NSPOSIXErrorDomain {
+            return [ENETDOWN, ENETUNREACH, ENOTCONN, ECONNRESET, ECONNABORTED, EHOSTDOWN, EHOSTUNREACH,
+                    ETIMEDOUT, ESTALE, ENODEV, EIO].contains(Int32(error.code))
+        }
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError, underlying !== error else { return false }
+        return isConnectionError(underlying)
+    }
+}
+
 // MARK: - 驱动器
 
 struct DriveInfo: Identifiable, Hashable {
@@ -42,12 +85,14 @@ struct DriveInfo: Identifiable, Hashable {
 
     var symbol: String {
         if isRoot { return "internaldrive.fill" }
+        if !isLocal { return "network" }
         if isRemovable { return "externaldrive.fill" }
         return "externaldrive.connected.to.line.below.fill"
     }
 
     var kindDescription: String {
         if isRoot { return L("drive.kind.system", "系统磁盘") }
+        if !isLocal { return L("network.location", "网络共享") }
         if isDiskImage { return L("drive.kind.diskImage", "磁盘映像（只读）") }
         if isRemovable { return L("drive.kind.removable", "可移动磁盘") }
         return L("drive.kind.external", "外置磁盘")
@@ -55,7 +100,7 @@ struct DriveInfo: Identifiable, Hashable {
 
     /// 已挂载的 .dmg / 只读映像：这类卷“可用空间为 0”是正常现象，不应显示成磁盘快满
     var isDiskImage: Bool {
-        !isRoot && isReadOnly
+        !isRoot && isLocal && isReadOnly
     }
 
     /// 容量条是否可信（只读映像的可用空间没有参考价值）
@@ -289,21 +334,25 @@ enum PlacesService {
     /// 枚举所有已挂载的驱动器（Windows「此电脑」的“设备和驱动器”）
     static func drives() -> [DriveInfo] {
         let fm = FileManager.default
+        let networkLocations = MountedNetworkLocation.snapshot() ?? []
         var candidates: [URL] = [URL(fileURLWithPath: "/")]
         let volumes = URL(fileURLWithPath: "/Volumes")
         if let children = try? fm.contentsOfDirectory(
             at: volumes,
-            includingPropertiesForKeys: [.volumeNameKey, .volumeIsRemovableKey, .volumeIsEjectableKey,
-                                         .volumeIsInternalKey, .volumeIsReadOnlyKey, .volumeIsLocalKey,
-                                         .volumeURLForRemountingKey],
+            includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) {
             candidates.append(contentsOf: children)
         }
 
-        var result: [DriveInfo] = []
+        var result = networkLocations.map { location in
+            DriveInfo(id: location.id, name: location.name, url: location.url, isRoot: false,
+                      isRemovable: false, isEjectable: false, isInternal: false, totalBytes: 0, freeBytes: 0,
+                      capacityAvailable: false, fileSystem: location.fileSystem, isReadOnly: false, isLocal: false)
+        }
         var seenDevices = Set<UInt64>()   // 用设备号去重：/Volumes/X 可能是指向 / 的符号链接
         for url in candidates {
+            guard !networkLocations.contains(where: { $0.contains(url) }) else { continue }
             let keys: Set<URLResourceKey> = [
                 .volumeNameKey, .volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey,
                 .volumeIsReadOnlyKey, .volumeIsLocalKey,

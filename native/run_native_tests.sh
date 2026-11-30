@@ -17,6 +17,7 @@ CORE=(
   "$SRC/NativeMenuLocalization.swift"
   "$SRC/ExternalFileRequests.swift"
   "$SRC/BrowserWindowCommands.swift"
+  "$SRC/WindowBridge.swift"
   "$SRC/InterfaceStyle.swift"
   "$SRC/AppUpdatePolicy.swift"
   "$SRC/FolderPickerModel.swift"
@@ -28,6 +29,8 @@ CORE=(
   "$SRC/ContextMenuCatcher.swift"
   "$SRC/FSEngine.swift"
   "$SRC/FileClipboard.swift"
+  "$SRC/FileShelfStore.swift"
+  "$SRC/FileShelfPlacement.swift"
   "$SRC/QuickLookService.swift"
   "$SRC/DirectoryWatcher.swift"
   "$SRC/BrowserSession.swift"
@@ -37,6 +40,7 @@ CORE=(
   "$SRC/FileProcessingService.swift"
   "$SRC/EditableTextFile.swift"
   "$SRC/FileKeyboardShortcuts.swift"
+  "$SRC/AppIconInstaller.swift"
   "$SRC/DuplicateFileService.swift"
   "$SRC/FileOperationHistory.swift"
   "$SRC/FileTransferService.swift"
@@ -63,6 +67,7 @@ CORE=(
   "$SRC/LayoutPreferences.swift"
   "$SRC/TableDoubleClick.swift"
   "$SRC/FileTileMarker.swift"
+  "$SRC/NativeIconGrid.swift"
   "$SRC/NativeFileTile.swift"
   "$ROOT/native/WinFileTests/AndroidProbe.swift"
   $(find "$SRC/Android" -name "*.swift" | sort)
@@ -72,7 +77,7 @@ echo "== 1) 命令行测试 =="
 "$ROOT/native/build_mtp_helper.sh" >/dev/null
 /usr/bin/swiftc -swift-version 5 "$OPT" \
   -target arm64-apple-macos13.0 \
-  -framework AppKit -framework SwiftUI -framework AVFoundation -framework AVKit \
+  -framework AppKit -framework SwiftUI -framework Security -framework AVFoundation -framework AVKit \
   -o "$BUILD/WinFileTests" \
   "${CORE[@]}" \
   "$ROOT/native/WinFileTests/NativeTestSuite.swift" \
@@ -89,10 +94,21 @@ APP="$(cat "$BUILD/last-built-app-path")"
 echo
 echo "== 3) 页签切换冒烟测试（真实界面像素比对）=="
 SMOKE_LOG="$(mktemp -t winfile-tabtest)"
+SMOKE_STATUS=0
 if [[ " ${*:-} " == *" --skip-device-tests "* ]]; then
-  "$APP/Contents/MacOS/WinFile" --selftest-tabs "$SMOKE_LOG" --skip-device-tests
+  "$APP/Contents/MacOS/WinFile" --selftest-tabs "$SMOKE_LOG" --skip-device-tests || SMOKE_STATUS=$?
 else
-  "$APP/Contents/MacOS/WinFile" --selftest-tabs "$SMOKE_LOG"
+  "$APP/Contents/MacOS/WinFile" --selftest-tabs "$SMOKE_LOG" || SMOKE_STATUS=$?
 fi
 cat "$SMOKE_LOG"
 rm -f "$SMOKE_LOG"
+
+echo
+echo "== 4) 文件快捷键冒烟测试 =="
+SHORTCUT_LOG="$(mktemp -t winfile-shortcuts)"
+trap 'rm -f "$SHORTCUT_LOG"' EXIT
+SHORTCUT_STATUS=0
+"$APP/Contents/MacOS/WinFile" --selftest-file-shortcuts "$SHORTCUT_LOG" --skip-device-tests || SHORTCUT_STATUS=$?
+cat "$SHORTCUT_LOG"
+if (( SMOKE_STATUS != 0 )); then exit "$SMOKE_STATUS"; fi
+exit "$SHORTCUT_STATUS"

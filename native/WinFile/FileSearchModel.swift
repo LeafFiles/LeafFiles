@@ -7,6 +7,7 @@ struct FileSearchRequest: Equatable {
     var criteria = FileSearchCriteria()
     var recursive = true
     var showHidden = false
+    var includeText = false
 
     var isValid: Bool {
         root.isFileURL && criteria.isValid
@@ -47,7 +48,7 @@ final class FileSearchModel: ObservableObject {
                 FileSystemService.searchReport(under: request.root,
                     matching: request.query.trimmingCharacters(in: .whitespacesAndNewlines),
                     limit: limit, entryLimit: budget, showHidden: request.showHidden,
-                    criteria: request.criteria, recursive: request.recursive,
+                    criteria: request.criteria, recursive: request.recursive, includeText: request.includeText,
                     progress: { count in
                         Task { @MainActor [weak self] in
                             guard let self, self.generation == id else { return }

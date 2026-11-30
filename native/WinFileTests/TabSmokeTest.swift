@@ -8,6 +8,123 @@ import SwiftUI
 @MainActor
 enum TabSmokeTest {
 
+    static func runFileShortcuts(to path: String) async -> Bool {
+        var lines: [String] = []
+        var passed = true
+        func check(_ name: String, _ condition: Bool) {
+            lines.append("\(condition ? "✔" : "✘") \(name)")
+            passed = passed && condition
+        }
+        defer { write(lines, path) }
+
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("winfile-shortcuts-\(UUID().uuidString)", isDirectory: true)
+        let folder = directory.appendingPathComponent("Open Me", isDirectory: true)
+        let other = directory.appendingPathComponent("Other Folder", isDirectory: true)
+        defer { try? fm.removeItem(at: directory) }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fm.createDirectory(at: other, withIntermediateDirectories: false)
+        } catch {
+            check("创建快捷键测试目录：\(error.localizedDescription)", false)
+            return false
+        }
+
+        let defaults = UserDefaults.standard
+        let key = FileReturnAction.preferenceKey
+        let previous = defaults.object(forKey: key)
+        let previousLayout = defaults.object(forKey: "ViewLayout")
+        defaults.removeObject(forKey: key)
+        defer {
+            defaults.set(previous, forKey: key)
+            defaults.set(previousLayout, forKey: "ViewLayout")
+        }
+        let engine = FSEngine()
+        let manager = TabManager(engine: engine, startDirectory: directory)
+        let model = manager.activeModel
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 1050, height: 680),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: MainView(engine: engine, existingManager: manager))
+        host.frame = NSRect(x: 0, y: 0, width: 1050, height: 680)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        defer { window.close() }
+
+        func isShowing(_ url: URL) -> Bool {
+            model.currentDirectory?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
+        }
+
+        func press(_ keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = []) async {
+            let target = window.attachedSheet ?? window
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+                    context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                    isARepeat: false, keyCode: keyCode) {
+                NSApp.postEvent(event, atStart: false)
+            }
+            await pump(0.35)
+        }
+
+        func selectFolderFixture() async -> Bool {
+            if !isShowing(directory) { model.selectFolder(directory) }
+            for _ in 0..<30 {
+                if let item = model.displayedItems.first(where: { $0.url.lastPathComponent == folder.lastPathComponent }) {
+                    model.selectedIDs = [item.id]
+                    return true
+                }
+                await pump(0.05)
+            }
+            return false
+        }
+
+        await pump(0.5)
+        window.makeKeyAndOrderFront(nil)
+        guard await selectFolderFixture() else {
+            check("加载文件列表", false)
+            return false
+        }
+        for layout in ViewLayout.allCases {
+            model.layout = layout
+            await pump(0.25)
+            await press(36, characters: "\r")
+            check("\(layout.rawValue) 回车打开重命名对话框", window.attachedSheet != nil && isShowing(directory))
+            if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+            await pump(0.3)
+        }
+
+        model.layout = .details
+        await pump(0.25)
+        let textEditor = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 25))
+        host.addSubview(textEditor)
+        window.makeFirstResponder(textEditor)
+        await press(36, characters: "\r")
+        check("文本编辑仍收到回车", textEditor.string == "\n" && window.attachedSheet == nil)
+        textEditor.removeFromSuperview()
+
+        model.selectedIDs = Set(model.displayedItems.map(\.id))
+        await press(36, characters: "\r")
+        check("访达模式下回车不会打开多个所选项目", isShowing(directory) && window.attachedSheet == nil)
+
+        guard await selectFolderFixture() else { return false }
+        await press(125, characters: "\u{f701}", modifiers: .command)
+        check("Command-下箭头打开文件夹", isShowing(folder))
+        guard await selectFolderFixture() else { return false }
+        await press(31, characters: "o", modifiers: .command)
+        check("Command-O 打开文件夹", isShowing(folder))
+
+        defaults.set(FileReturnAction.open.rawValue, forKey: key)
+        guard await selectFolderFixture() else { return false }
+        await press(76, characters: "\u{3}", modifiers: .numericPad)
+        check("改为打开后，小键盘 Enter 可以打开文件夹", isShowing(folder))
+        guard await selectFolderFixture() else { return false }
+        await press(120, characters: "\u{f705}", modifiers: .function)
+        check("回车设为打开时，F2 可以重命名", window.attachedSheet != nil && isShowing(directory))
+        if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+        return passed
+    }
+
     /// Exercise the generated SwiftUI/AppKit menu, not only a synthetic NSMenu.
     static func runNativeMenus(to path: String) async -> Bool {
         let localization = Localization.shared
@@ -277,6 +394,7 @@ enum TabSmokeTest {
             case .thisPC: view = "此电脑"
             case .applications: view = "应用程序"
             case .appData: view = "应用数据"
+            case .fileShelf: view = "文件中转区"
             case .storageCleanup: view = "空间清理"
             case .weChatCleanup: view = "软件清理"
             case .androidDevice: view = "安卓设备"

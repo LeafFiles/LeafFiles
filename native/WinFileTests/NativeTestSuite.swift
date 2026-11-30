@@ -37,6 +37,45 @@ private func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () 
 enum NativeTestSuite {
 
     @MainActor
+    private static func testAppIconExchange(_ sandbox: URL) throws {
+        let fixtures = sandbox.appendingPathComponent("icon-exchange", isDirectory: true)
+        let installed = fixtures.appendingPathComponent("LeafFiles.app", isDirectory: true)
+        let candidate = fixtures.appendingPathComponent("IconVariant.app", isDirectory: true)
+        let installedContents = installed.appendingPathComponent("Contents", isDirectory: true)
+        let candidateContents = candidate.appendingPathComponent("Contents", isDirectory: true)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixtures) }
+        try fm.createDirectory(at: installedContents, withIntermediateDirectories: true)
+        try fm.createDirectory(at: candidateContents, withIntermediateDirectories: true)
+        let green = installedContents.appendingPathComponent("green")
+        let classic = candidateContents.appendingPathComponent("classic")
+        try Data().write(to: green)
+        try Data().write(to: classic)
+        let identity = try installed.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        let bookmark = try installed.bookmarkData(options: .minimalBookmark)
+
+        try AppIconInstaller.exchangeContents(of: installed, with: candidate)
+        let switchedIdentity = try URL(fileURLWithPath: installed.path).resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        var stale = false
+        let referencedApp = try URL(resolvingBookmarkData: bookmark, options: .withoutUI,
+                                    relativeTo: nil, bookmarkDataIsStale: &stale)
+        check("切换图标保留 Dock 所引用的应用目录",
+              identity != nil && identity?.isEqual(switchedIdentity) == true &&
+              referencedApp.resolvingSymlinksInPath().path == installed.resolvingSymlinksInPath().path &&
+              fm.fileExists(atPath: installedContents.appendingPathComponent("classic").path) &&
+              fm.fileExists(atPath: candidateContents.appendingPathComponent("green").path))
+
+        try AppIconInstaller.exchangeContents(of: installed, with: candidate)
+        check("图标交换可以回滚", fm.fileExists(atPath: green.path) && fm.fileExists(atPath: classic.path))
+        do {
+            try AppIconInstaller.exchangeContents(of: installed, with: fixtures.appendingPathComponent("missing.app"))
+            check("图标交换失败时保留已安装应用", false)
+        } catch {
+            check("图标交换失败时保留已安装应用", fm.fileExists(atPath: green.path))
+        }
+    }
+
+    @MainActor
     private static func testFileProcessing(_ sandbox: URL) throws {
         let directory = sandbox.appendingPathComponent("file-processing")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -163,6 +202,19 @@ enum NativeTestSuite {
               !FileKeyboardShortcuts.isDeleteShortcut(keyCode: 51, modifiers: [.command, .shift]) &&
               !FileKeyboardShortcuts.isDeleteShortcut(keyCode: 0, modifiers: []))
 
+        check("回车和小键盘 Enter 支持访达重命名与打开设置", [UInt16(36), 76].allSatisfy {
+            FileKeyboardShortcuts.fileAction(keyCode: $0, characters: nil, modifiers: [], returnAction: .rename) == .rename &&
+            FileKeyboardShortcuts.fileAction(keyCode: $0, characters: nil, modifiers: [], returnAction: .open) == .open
+        })
+        check("两种回车设置均支持 Command-O、Command-下箭头和 F2", FileReturnAction.allCases.allSatisfy {
+            FileKeyboardShortcuts.fileAction(keyCode: 0, characters: "O", modifiers: .command, returnAction: $0) == .open &&
+            FileKeyboardShortcuts.fileAction(keyCode: 125, characters: nil, modifiers: .command, returnAction: $0) == .open &&
+            FileKeyboardShortcuts.fileAction(keyCode: 120, characters: nil, modifiers: .function, returnAction: $0) == .rename
+        })
+        check("带修饰键的回车和普通方向键不会触发文件操作",
+              FileKeyboardShortcuts.fileAction(keyCode: 36, characters: nil, modifiers: .shift, returnAction: .rename) == nil &&
+              FileKeyboardShortcuts.fileAction(keyCode: 125, characters: nil, modifiers: [], returnAction: .rename) == nil)
+
         if CommandLine.arguments.contains("--test-operation-progress") {
             do {
                 try testOperations(sandbox)
@@ -181,8 +233,11 @@ enum NativeTestSuite {
         testCategorization()
         testVolumeCapacity()
         do {
+            try testAppIconExchange(sandbox)
             try testListing(sandbox)
+            try testNetworkMountChanges(sandbox)
             try testOperations(sandbox)
+            try testFileShelf(sandbox)
             try testFileProcessing(sandbox)
             try testCategoryView(sandbox)
             try testHomeAndThisPC(sandbox)
@@ -268,6 +323,149 @@ enum NativeTestSuite {
         check("不可读取容量不会伪装成满盘", VolumeCapacity.resolve(total: nil, important: nil, available: nil, fallback: nil, fileSystem: nil) == nil)
         check("超出容量的异常值不会用于展示", VolumeCapacity.resolve(total: 200, important: 300, available: 35, fallback: nil, fileSystem: "apfs")?.free == 35)
         check("本机卷可读取有效容量", VolumeCapacity.read(URL(fileURLWithPath: "/")).map { $0.total > 0 && $0.free <= $0.total } == true)
+    }
+
+    @MainActor
+    private static func testNetworkMountChanges(_ sandbox: URL) throws {
+        let mount = sandbox.appendingPathComponent("Network Simulation", isDirectory: true)
+        let directory = mount.appendingPathComponent("Folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("example".utf8).write(to: directory.appendingPathComponent("example.txt"))
+        let location = MountedNetworkLocation(url: mount.standardizedFileURL, fileSystem: "smbfs")
+        var inventory = [location]
+        let engine = FSEngine(networkSnapshot: { inventory })
+        engine.restrictScopeForTesting([mount])
+        let model = BrowserModel(engine: engine, startDirectory: directory)
+        waitFor { !model.isBusy }
+        check("挂载网络位置的子目录可以浏览", engine.networkLocations == [location] && model.items.count == 1)
+        check("网络位置匹配完整路径段", !location.contains(URL(fileURLWithPath: mount.path + "-other")))
+        inventory = []
+        engine.refreshMountedLocations()
+        waitFor { model.directoryReadError != nil }
+        check("卸载后保留路径并显示内联错误，同时禁用文件操作",
+              model.currentDirectory?.path == directory.path && model.items.isEmpty &&
+              model.directoryReadError != nil && model.errorMessage == nil && !model.canMutateFiles)
+        inventory = [location]
+        engine.refreshMountedLocations()
+        waitFor { !model.isBusy && model.items.count == 1 }
+        check("重新挂载后恢复列表和文件操作", model.items.count == 1 && model.directoryReadError == nil && model.canMutateFiles)
+        let denied = NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+        let disconnected = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTCONN))
+        check("网络断开与权限错误的原因分开显示",
+              MountedNetworkLocation.isConnectionError(disconnected) && !MountedNetworkLocation.isConnectionError(denied))
+    }
+
+    @MainActor
+    private static func testFileShelf(_ sandbox: URL) throws {
+        let suite = "local.leaffiles.tests.shelf.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { return }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = sandbox.appendingPathComponent("shelf-original.txt")
+        let moved = sandbox.appendingPathComponent("shelf-moved.txt")
+        let destination = sandbox.appendingPathComponent("shelf-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("original".utf8).write(to: source)
+        let shelf = FileShelfStore(defaults: defaults)
+        var addition: FileShelfStore.AddResult?
+        shelf.add([source, source]) { addition = $0 }
+        waitFor { addition != nil && !shelf.isRefreshing }
+        check("拖入同一个文件两次只提示新增一项", addition == .init(added: 1, skipped: 0))
+        addition = nil
+        let unreadable = sandbox.appendingPathComponent("shelf-missing.txt")
+        shelf.add([source, unreadable]) { addition = $0 }
+        waitFor { addition != nil && !shelf.isRefreshing }
+        check("中转区提示区分已存在和无法读取的文件", addition == .init(added: 0, skipped: 1))
+        guard let entry = shelf.entries.first else { throw FSError.notFound(source) }
+        let restored = FileShelfStore(defaults: defaults)
+        check("中转区引用去重并可在重启后恢复", restored.entries == [entry] && entry.isCurrent)
+        try FileManager.default.moveItem(at: source, to: moved)
+        try Data("replacement".utf8).write(to: source)
+        restored.refresh()
+        waitFor { !restored.isRefreshing }
+        let outcome = FileTransferService.transfer([item(source)], to: destination, mode: .move,
+                                                   token: ScanCancellation(), checkSource: { _ in entry.isCurrent }) { _ in }
+        check("同路径替换的文件标为失效，移动不会触及替代文件",
+              restored.unavailable.contains(entry.id) && outcome.completed.isEmpty &&
+              outcome.failures.count == 1 && FileManager.default.fileExists(atPath: source.path))
+        restored.remove([entry])
+        check("移出中转区只清除引用", FileShelfStore(defaults: defaults).entries.isEmpty &&
+              FileManager.default.fileExists(atPath: moved.path) && FileManager.default.fileExists(atPath: source.path))
+        addition = nil
+        restored.add([source, moved]) { addition = $0 }
+        waitFor { addition != nil && !restored.isRefreshing }
+        check("清空前中转区保存多条文件引用", restored.entries.count == 2)
+        if let original = restored.entries.first, let relocated = restored.entries.dropFirst().first {
+            let both = Set(restored.entries.map(\.id))
+            check("中转区按文件名和扩展名检索，忽略大小写和外侧空格",
+                  restored.matchingEntries("  MOVED.TXT ") == [relocated] &&
+                  restored.matchingEntries(".txt") == restored.entries &&
+                  restored.matchingEntries(" \n") == restored.entries &&
+                  restored.matchingEntries("no-match").isEmpty)
+            check("拖动选中项导出整个选择，拖动未选中项只导出该文件",
+                  restored.dragEntries(startingWith: relocated, selection: both) == [relocated, original] &&
+                  restored.dragEntries(startingWith: relocated, selection: [original.id]) == [relocated] &&
+                  restored.dragEntries(startingWith: entry, selection: both).isEmpty)
+        }
+        addition = nil
+        restored.add([unreadable]) { addition = $0 }
+        restored.clear()
+        waitFor { addition != nil }
+        check("清空会持久化并忽略清空前尚未完成的添加",
+              addition?.cancelled == true && restored.entries.isEmpty && restored.unavailable.isEmpty &&
+              FileShelfStore(defaults: defaults).entries.isEmpty &&
+              FileManager.default.fileExists(atPath: moved.path) && FileManager.default.fileExists(atPath: source.path))
+
+        let child = destination.appendingPathComponent("keep.txt")
+        try Data("child".utf8).write(to: child)
+        addition = nil
+        restored.add([source, moved, destination]) { addition = $0 }
+        waitFor { addition != nil && !restored.isRefreshing }
+        restored.remove(Set(restored.entries.filter { $0.id != moved.standardizedFileURL.path }))
+        check("批量移除仅清除选中的记录，文件和文件夹内的数据均保留",
+              FileShelfStore(defaults: defaults).entries.map(\.id) == [moved.standardizedFileURL.path] &&
+              (try? Data(contentsOf: source)) == Data("replacement".utf8) &&
+              (try? Data(contentsOf: child)) == Data("child".utf8))
+
+        let model = BrowserModel(engine: FSEngine(), startDirectory: sandbox)
+        model.selectSidebarDestination(.fileShelf)
+        check("中转区在独立的浏览器页面中打开并可恢复页签",
+              model.isFileShelfView && !model.showsFileList && model.currentDirectory == nil &&
+              SavedBrowserTab(model: model).destination == .fileShelf && model.canGoBack)
+        model.goBack()
+        check("从中转区返回到原来目录", model.currentDirectory?.standardizedFileURL == sandbox.standardizedFileURL)
+
+        let screen = CGRect(x: -1728, y: 0, width: 1728, height: 1117)
+        let visible = CGRect(x: -1728, y: 0, width: 1728, height: 1079)
+        let notch = FileShelfNotchPlacement(
+            screen: screen, visible: visible, topInset: 38,
+            topLeft: CGRect(x: -1728, y: 1079, width: 759, height: 38),
+            topRight: CGRect(x: -759, y: 1079, width: 759, height: 38)
+        )
+        check("刘海的悬停和点击范围与物理刘海一致",
+              notch.triggerFrame == CGRect(x: -969, y: 1079, width: 210, height: 38) &&
+              notch.containsTrigger(CGPoint(x: -864, y: 1100)) &&
+              notch.containsTrigger(CGPoint(x: -864, y: 1117)) &&
+              !notch.containsTrigger(CGPoint(x: -864, y: 1078)) &&
+              !notch.containsTrigger(CGPoint(x: -970, y: 1100)))
+        let shelfFrame = notch.panelFrame(size: CGSize(width: 580, height: 166))
+        check("展开的中转区紧贴刘海下缘", shelfFrame.maxY == notch.triggerFrame.minY &&
+              shelfFrame.midX == notch.triggerFrame.midX)
+        let flat = FileShelfNotchPlacement(screen: screen, visible: visible, topInset: 0,
+                                          topLeft: nil, topRight: nil)
+        check("无刘海的屏幕用顶部中转条触发", flat.physicalNotchFrame == nil &&
+              flat.triggerFrame == CGRect(x: -942, y: 1051, width: 156, height: 28))
+        let rightHandle = FileShelfEdge.right.handleFrame(length: 120, in: visible, verticalPosition: 0.1)
+        let leftHandle = FileShelfEdge.left.handleFrame(length: 900, in: visible, verticalPosition: 1)
+        check("侧边白条可改变长度并吸附到屏幕上方", rightHandle.maxX == visible.maxX &&
+              rightHandle.height == 120 && leftHandle.minX == visible.minX &&
+              leftHandle.height == 240 && leftHandle.maxY == visible.maxY - 14 &&
+              FileShelfEdge.verticalPosition(of: leftHandle, in: visible) == 1)
+        let hintSize = CGSize(width: 318, height: 36)
+        let rightHint = FileShelfEdge.right.feedbackFrame(size: hintSize, beside: rightHandle, in: visible)
+        let leftHint = FileShelfEdge.left.feedbackFrame(size: hintSize, beside: leftHandle, in: visible)
+        check("侧边拖放提示贴近选定侧边并保留在屏幕内",
+              rightHint.maxX == rightHandle.minX - 8 && rightHint.midY == rightHandle.midY &&
+              leftHint.minX == leftHandle.maxX + 8 && visible.contains(rightHint) && visible.contains(leftHint))
     }
 
     @MainActor
@@ -439,6 +637,30 @@ enum NativeTestSuite {
             while model.isSearching && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         }
         let model = FileSearchModel()
+        let phrase = "计划 Alpha"
+        let body = root.appendingPathComponent("会议.md")
+        try Data(("第一行\n本周" + phrase + "\n完成").utf8).write(to: body)
+        let nested = folder.appendingPathComponent("归档.txt")
+        try (Data([0xFF, 0xFE]) + phrase.data(using: .utf16LittleEndian)!).write(to: nested)
+        for path in ["记录.pdf", ".隐藏.txt", "Demo.app/内部.txt"] {
+            try Data(phrase.utf8).write(to: root.appendingPathComponent(path))
+        }
+        try Data(phrase.utf8).write(to: sandbox.appendingPathComponent("范围外.txt"))
+        try fm.createSymbolicLink(at: root.appendingPathComponent("链接.txt"), withDestinationURL: sandbox.appendingPathComponent("范围外.txt"))
+        try (Data(phrase.utf8) + Data(repeating: 32, count: EditableTextFile.sizeLimit)).write(to: root.appendingPathComponent("超大.txt"))
+        try (Data([0]) + Data(phrase.utf8)).write(to: root.appendingPathComponent("二进制.txt"))
+        let nameHit = root.appendingPathComponent(phrase + ".jpg")
+        try Data().write(to: nameHit)
+        let query = phrase.lowercased()
+        model.search(FileSearchRequest(root: root, query: query)); wait(model)
+        check("默认仅匹配名称，不产生正文片段", model.report.items.map(\.name) == [nameHit.lastPathComponent] && model.report.excerpts.isEmpty)
+        model.search(FileSearchRequest(root: root, query: query, includeText: true)); wait(model)
+        check("正文模式合并名称及中英文文本命中，跳过范围外、隐藏、超大及二进制文件",
+              Set(model.report.items.map(\.name)) == [nameHit.lastPathComponent, body.lastPathComponent, nested.lastPathComponent])
+        check("命中片段保留原文并折叠换行", Set(model.report.excerpts.values) == [phrase, "第一行 本周计划 Alpha 完成"])
+        let filteredText = FileSystemService.searchReport(under: root, matching: query, showHidden: true,
+            criteria: FileSearchCriteria(extensions: ["txt"]), recursive: false, includeText: true)
+        check("正文与扩展名、搜索层级及隐藏开关同时生效", filteredText.items.map(\.name) == [".隐藏.txt"])
         let request = FileSearchRequest(root: many, query: "entry-")
         model.search(request); wait(model)
         check("弹窗搜索初始限制且可扩大扫描", !model.isSearching && model.report.items.count == 400 && model.report.limitReached && model.canExpand)
@@ -2245,6 +2467,9 @@ enum NativeTestSuite {
         for i in 0..<16 { try Data("test".utf8).write(to: root.appendingPathComponent("file-\(i).txt")) }
         let metrics = IconGridMetrics(count: 16, width: 900)
         check("16 个图标分行后不丢失首尾条目", (0..<metrics.rows).flatMap { Array(metrics.indices(row: $0)) } == Array(0..<16))
+        let cards = IconGridMetrics(count: 16, width: 900, style: .cards)
+        check("旧图标保持紧凑间距，卡片使用独立行高和列数",
+              metrics.pitch == 116 && metrics.columns == 7 && cards.pitch == 158 && cards.columns == 5)
         let large = IconGridMetrics(count: 100_000, width: 900)
         check("十万图标只创建可见区附近磁贴", large.visibleRows(offset: 20_000, viewport: 800).count * large.columns < 100)
         check("虚拟网格末行可见且不越界", large.visibleRows(offset: large.height - 800, viewport: 800).upperBound == large.rows && large.indices(row: large.rows - 1).upperBound == large.count)
@@ -2254,8 +2479,8 @@ enum NativeTestSuite {
             let grid = IconGridMetrics(count: 100_000, width: width)
             for y in Array(stride(from: CGFloat(0), through: 3000, by: 3)) + [grid.height - 800] {
                 let rows = grid.visibleRows(offset: y, viewport: 800)
-                let first = min(grid.rows - 1, Int(max(0, y - IconGridMetrics.padding) / IconGridMetrics.pitch))
-                let last = min(grid.rows - 1, Int(max(0, y + 799 - IconGridMetrics.padding) / IconGridMetrics.pitch))
+                let first = min(grid.rows - 1, Int(max(0, y - IconGridMetrics.padding) / grid.pitch))
+                let last = min(grid.rows - 1, Int(max(0, y + 799 - IconGridMetrics.padding) / grid.pitch))
                 covered = covered && rows.contains(first) && rows.contains(last)
             }
         }
@@ -2268,8 +2493,8 @@ enum NativeTestSuite {
                 let rect = CGRect(x: 0, y: y, width: width, height: 125)
                 func intersects(_ index: Int) -> Bool {
                     let frame = CGRect(x: IconGridMetrics.padding + CGFloat(index % grid.columns) * (cellWidth + 10),
-                                       y: IconGridMetrics.padding + CGFloat(index / grid.columns) * IconGridMetrics.pitch,
-                                       width: cellWidth, height: IconGridMetrics.pitch - 10)
+                                       y: IconGridMetrics.padding + CGFloat(index / grid.columns) * grid.pitch,
+                                       width: cellWidth, height: grid.pitch - 10)
                     return rect.intersects(frame)
                 }
                 let expected = Set((0..<grid.count).filter(intersects))
@@ -2728,6 +2953,12 @@ enum NativeTestSuite {
         wait { !restored.activeModel.isBusy }
         check("重启恢复搜索词及组合条件并重新搜索", restored.activeModel.isSearching && restored.activeModel.searchQuery == ".bin" && restored.activeModel.searchCriteria.minimumBytes == 1024 && !restored.activeModel.displayedItems.isEmpty)
         check("重启恢复固定页签和独立显示设置", restored.activeTab.isPinned && restored.activeModel.layout == .icons && restored.tabs.last?.model.layout == .details)
+        let cardTab = restored.activeModel
+        cardTab.layout = .cards
+        let savedCard = SavedBrowserTab(model: cardTab)
+        cardTab.layout = .icons
+        savedCard.apply(to: cardTab)
+        check("卡片模式独立保存并恢复", savedCard.layout == "cards" && cardTab.layout == .cards)
         restored.activeModel.clearSearch(); wait { !restored.activeModel.isBusy }
         check("恢复搜索后清空可看到真实目录", !restored.activeModel.isSearching && !restored.activeModel.items.isEmpty)
         let wechat = manager.newTab(); wechat.model.navigate(to: .weChatCleanup)

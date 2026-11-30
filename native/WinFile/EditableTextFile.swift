@@ -1,4 +1,5 @@
 import CoreFoundation
+import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
@@ -33,6 +34,21 @@ struct EditableTextFile {
         else { throw FileProcessingError.unsupportedText }
         let data = try read(url)
         guard identity.stillExists else { throw FileProcessingError.changedText }
+        let decoded = try decode(data)
+        return Self(url: url, text: decoded.text, identity: identity, contents: data, encoding: decoded.encoding, bom: decoded.bom)
+    }
+
+    /// The search scanner keeps only a small excerpt around the first match.
+    static func matchingExcerpt(in url: URL, query: String) throws -> String? {
+        let text = try decode(read(url)).text
+        guard let match = text.range(of: query, options: .caseInsensitive, locale: .current) else { return nil }
+        let start = text.index(match.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
+        let end = text.index(match.lowerBound, offsetBy: 80, limitedBy: text.endIndex) ?? text.endIndex
+        let excerpt = text[start..<end].split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return (start == text.startIndex ? "" : "…") + excerpt + (end == text.endIndex ? "" : "…")
+    }
+
+    private static func decode(_ data: Data) throws -> (text: String, encoding: String.Encoding, bom: Data) {
         let boms: [(Data, String.Encoding)] = [(Data([0xEF, 0xBB, 0xBF]), .utf8),
                                                (Data([0xFF, 0xFE]), .utf16LittleEndian),
                                                (Data([0xFE, 0xFF]), .utf16BigEndian)]
@@ -44,17 +60,23 @@ struct EditableTextFile {
             guard let text = String(data: payload, encoding: encoding),
                   !text.unicodeScalars.contains(where: { $0.value < 32 && ![9, 10, 12, 13].contains($0.value) })
             else { continue }
-            return Self(url: url, text: text, identity: identity, contents: data, encoding: encoding, bom: bom)
+            return (text, encoding, bom)
         }
         throw FileProcessingError.unsupportedText
     }
 
     private static func read(_ url: URL) throws -> Data {
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw FileProcessingError.unsupportedText }
-        guard (values.fileSize ?? 0) <= sizeLimit else { throw FileProcessingError.largeText }
-        let handle = try FileHandle(forReadingFrom: url)
+        // Check the opened descriptor so a replaced path cannot redirect a scan to a link or FIFO.
+        let fd = url.withUnsafeFileSystemRepresentation { path in
+            path.map { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) } ?? -1
+        }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
+        var attributes = stat()
+        guard fstat(fd, &attributes) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard attributes.st_mode & S_IFMT == S_IFREG else { throw FileProcessingError.unsupportedText }
+        guard attributes.st_size <= sizeLimit else { throw FileProcessingError.largeText }
         let data = try handle.read(upToCount: sizeLimit + 1) ?? Data()
         guard data.count <= sizeLimit else { throw FileProcessingError.largeText }
         return data

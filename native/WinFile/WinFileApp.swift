@@ -3,6 +3,16 @@ import AppKit
 import SwiftUI
 
 @main
+enum LeafFilesEntryPoint {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.first == "--install-icon-variant" {
+            exit(AppIconInstaller.installPreparedVariant(arguments.dropFirst()) ? 0 : 1)
+        }
+        WinFileApp.main()
+    }
+}
+
 struct WinFileApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var engine = FSEngine()
@@ -25,96 +35,14 @@ struct WinFileApp: App {
     }
 }
 
-/// 当前窗口的 UI 接口（引用类型，供自动化测试调用；不参与界面逻辑）
-@MainActor
-final class WindowBridge {
-    static let shared = WindowBridge()
-    weak var tabManager: TabManager?
-    var navigate: ((SidebarSelection) -> Void)?
-    var navigationCount = 0
-    /// 当前地址栏应显示的位置标识（由界面层计算并登记，用于验证）
-    var currentAddressIdentity: String = ""
-    /// 各关键视图的求值次数（用于定位"哪一层没有重绘"）
-    var pathBarEvaluations = 0
-
-    // MARK: 页签高亮验证
-    private var chipActiveThisPass: [Bool] = []
-    private var chipPassInProgress = true
-    /// 最近一次完整界面重绘中，各页签的高亮状态
-    private(set) var lastChipActiveStates: [Bool] = []
-    /// 含高亮的重绘次数（用于判断切换后是否发生了重绘）
-    private(set) var chipRenderPasses = 0
-
-    /// 内容区当前渲染的视图类型（供自动化验证）
-    private(set) var lastContentKind = "-"
-    private(set) var contentRenderCount = 0
-
-    /// 各页签在窗口中的位置（供自动化精确点击）
-    private(set) var chipFrames: [UUID: CGRect] = [:]
-    private(set) var chipOrder: [(id: UUID, title: String)] = []
-
-    func registerChip(id: UUID, title: String) {
-        if let index = chipOrder.firstIndex(where: { $0.id == id }) {
-            chipOrder[index] = (id, title)
-        } else {
-            chipOrder.append((id, title))
-        }
-    }
-
-    func setChipFrame(id: UUID, frame: CGRect) {
-        chipFrames[id] = frame
-    }
-
-    /// 按顺序返回页签的位置
-    func orderedChipFrames() -> [(title: String, frame: CGRect)] {
-        chipOrder.compactMap { entry in
-            guard let frame = chipFrames[entry.id] else { return nil }
-            return (entry.title, frame)
-        }
-    }
-
-    func recordContentKind(_ kind: String) {
-        if lastContentKind != kind {
-            TabDiagnostics.shared.record("content", detail: "渲染=\(kind)")
-        }
-        lastContentKind = kind
-        contentRenderCount += 1
-    }
-
-    func beginChipPass() {
-        chipActiveThisPass = []
-        chipPassInProgress = true
-    }
-
-    func recordChipActive(_ active: Bool) {
-        chipActiveThisPass.append(active)
-    }
-
-    /// 一次运行循环后收尾：保存这一轮的高亮状态
-    func finishChipPass() {
-        guard chipPassInProgress else { return }
-        chipPassInProgress = false
-        if !chipActiveThisPass.isEmpty {
-            lastChipActiveStates = chipActiveThisPass
-            chipRenderPasses += 1
-        }
-    }
-    var modelObjectID: String = ""
-}
-
-enum AppIconChoice: String {
-    case original, green
-}
-
-/// Runtime Dock icons do not modify the signed application bundle.
 @MainActor final class AppIconPreferences: ObservableObject {
     static let shared = AppIconPreferences()
-    static let choiceKey = "Appearance.DockIcon.v1"
+    static let choiceKey = AppIconChoice.preferenceKey
     static let promptKey = "Appearance.DockIconPrompt.v1"
     @Published private(set) var choice: AppIconChoice
 
     private init() {
-        choice = AppIconChoice(rawValue: UserDefaults.standard.string(forKey: Self.choiceKey) ?? "") ?? .green
+        choice = AppIconChoice(rawValue: UserDefaults.standard.string(forKey: Self.choiceKey) ?? "") ?? AppIconInstaller.installedChoice()
     }
 
     func select(_ selected: AppIconChoice) {
@@ -126,22 +54,23 @@ enum AppIconChoice: String {
             alert.runModal()
             return
         }
+        UserDefaults.standard.set(true, forKey: Self.promptKey)
+        if requiresRestart {
+            NSApp.terminate(nil)
+            return
+        }
         choice = selected
         UserDefaults.standard.set(selected.rawValue, forKey: Self.choiceKey)
-        UserDefaults.standard.set(true, forKey: Self.promptKey)
         apply()
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name("local.winfile.mac.DockIconChanged"), object: nil, userInfo: nil, deliverImmediately: true)
-        if requiresRestart { NSApp.terminate(nil) }
     }
 
     func apply() {
-        if choice == .original, let url = Bundle.main.url(forResource: "ClassicAppIcon", withExtension: "icns"),
-           let image = NSImage(contentsOf: url) {
-            NSApp.applicationIconImage = image
-        } else {
-            NSApp.applicationIconImage = nil
-        }
+        let resource = choice == .original ? "ClassicAppIcon" : "AppIcon"
+        NSApp.applicationIconImage = Bundle.main.url(forResource: resource, withExtension: "icns")
+            .flatMap { NSImage(contentsOf: $0) }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("local.winfile.mac.DockIconChanged"), object: nil,
+            userInfo: ["choice": choice.rawValue], deliverImmediately: true)
     }
 
     func promptAfterUpgradeIfNeeded(wasExistingUser: Bool) {
@@ -151,8 +80,8 @@ enum AppIconChoice: String {
             return
         }
         let alert = NSAlert()
-        alert.messageText = L("icon.prompt.title", "选择 Dock 图标")
-        alert.informativeText = L("icon.prompt.body", "你可以选择绿色叶子图标或保留经典图标，之后可在设置中更改。此选择只影响运行中的 Dock 图标；启动台和访达显示绿色图标。")
+        alert.messageText = L("icon.prompt.title", "选择应用图标")
+        alert.informativeText = L("icon.prompt.body", "你可以选择绿色叶子图标或保留经典图标，之后可在设置中更改。切换图标需要重新启动应用。")
         alert.addButton(withTitle: L("icon.prompt.green", "使用绿色图标"))
         alert.addButton(withTitle: L("icon.prompt.original", "保留经典图标"))
         select(alert.runModal() == .alertFirstButtonReturn ? .green : .original)
@@ -282,6 +211,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(ok ? 0 : 1)
             }
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--selftest-file-shortcuts"),
+           index + 1 < CommandLine.arguments.count {
+            let target = CommandLine.arguments[index + 1]
+            Task { @MainActor in
+                let ok = await TabSmokeTest.runFileShortcuts(to: target)
+                exit(ok ? 0 : 1)
+            }
+        }
         // 空白右键判定诊断（在真实界面上核对判定规则）
         if let index = CommandLine.arguments.firstIndex(of: "--probe-context-menu"),
            index + 1 < CommandLine.arguments.count {
@@ -297,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NativeMenuLocalization.shared.start()
         NSUpdateDynamicServices()
         if !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+            FileShelfPanel.shared.start()
             AppIconPreferences.shared.apply()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 let preferences = AppIconPreferences.shared
@@ -304,7 +242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 preferences.promptAfterUpgradeIfNeeded(wasExistingUser: self?.wasExistingUserBeforeLaunch ?? false)
                 // Sparkle installs the green bundle. Restore a previously selected
                 // classic variant once the updated bundle has launched.
-                if hadPrompted, UserDefaults.standard.string(forKey: AppIconPreferences.choiceKey) == AppIconChoice.original.rawValue,
+                if hadPrompted, !CommandLine.arguments.contains(AppIconInstaller.skipAutomaticRestoreArgument),
+                   UserDefaults.standard.string(forKey: AppIconPreferences.choiceKey) == AppIconChoice.original.rawValue,
                    AppIconInstaller.installedChoice() == .green {
                     Task { @MainActor in
                         while AppUpdatePolicy.hasActiveFileOperations(in: TabManager.allModels) {
@@ -471,12 +410,20 @@ struct WinFileCommands: Commands {
             Button(WLocalizedString("menu.rename", comment: "重命名")) {
                 NotificationCenter.default.post(name: .winFileBeginRename, object: windowCommands.manager)
             }
-            .keyboardShortcut(.return, modifiers: [])
             .disabled((model?.selectedCount ?? 0) != 1)
         }
 
         // 显示
         CommandGroup(after: .toolbar) {
+            Menu(L("shelf.title", "文件中转区")) {
+                Button(L("shelf.manage", "管理中转区")) { FileShelfPanel.shared.openManagement() }
+                Divider()
+                ForEach(FileShelfPresentation.allCases) { shape in
+                    Button(shape.title) { FileShelfPanel.shared.toggle(shape) }
+                }
+                Divider()
+                Button(L("shelf.settings", "中转区设置…")) { FileShelfPanel.shared.openSettings() }
+            }
             Button(WLocalizedString("menu.toggleHidden", comment: "显示隐藏文件")) {
                 model?.toggleHiddenFiles()
             }
@@ -486,8 +433,7 @@ struct WinFileCommands: Commands {
                 get: { model?.layout ?? .details },
                 set: { model?.setLayout($0) }
             )) {
-                Text(WLocalizedString("layout.details", comment: "详细信息")).tag(ViewLayout.details)
-                Text(WLocalizedString("layout.icons", comment: "大图标")).tag(ViewLayout.icons)
+                ForEach(ViewLayout.allCases, id: \.self) { layout in Text(layout.title).tag(layout) }
             }
         }
 
@@ -532,8 +478,8 @@ struct WinFileCommands: Commands {
             .keyboardShortcut("a", modifiers: [.command, .shift])
             Divider()
             Button(L("menu.openSelection", "打开所选项目 / 打开文件夹…")) {
-                if !editingText, let selected = model?.selectedItems, !selected.isEmpty {
-                    for item in selected { model?.activate(item) }
+                if !editingText, let model, model.selectedCount > 0 {
+                    model.openSelection()
                 } else {
                     NotificationCenter.default.post(name: .winFileOpenFolder, object: windowCommands.manager)
                 }
@@ -559,8 +505,6 @@ struct WinFileCommands: Commands {
 }
 
 extension Notification.Name {
-    static let winFileDeleteSelection = Notification.Name("WinFileDeleteSelection")
-    static let winFileBeginRename = Notification.Name("WinFileBeginRename")
     static let winFileSearch = Notification.Name("WinFileSearch")
     static let winFileEditPath = Notification.Name("WinFileEditPath")
     static let winFileOpenFolder = Notification.Name("WinFileOpenFolder")
