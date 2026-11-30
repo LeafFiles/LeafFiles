@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7f0">
   <title>LeafFiles — 让 Mac 文件管理更顺手</title>
-  <meta name="description" content="LeafFiles v{{VERSION}}：原生 macOS 文件管理器，支持 ZIPX 与多格式解压、包内文件预览、空间清理、微信附件及 MTP 安卓文件管理，免费开源。">
+  <meta name="description" content="LeafFiles v{{VERSION}}：免费开源的原生 macOS 文件管理器，支持文件中转区、纯文本正文搜索、卡片视图、压缩包预览及安卓文件管理。">
   <meta property="og:type" content="website">
   <meta property="og:title" content="LeafFiles — 文件归位，一切顺手。">
-  <meta property="og:description" content="LeafFiles：免费开源的原生 macOS 文件管理器。在一个窗口整理微信附件、浏览安卓文件、预览与解压压缩包。">
+  <meta property="og:description" content="LeafFiles：在 Mac 上暂存文件、搜索正文，或用更大的卡片浏览照片和 PDF。">
   <meta property="og:url" content="https://leaffiles.github.io/LeafFiles/">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:image" content="https://leaffiles.github.io/LeafFiles/assets/interface-refresh.jpg">
+  <meta property="og:image" content="https://leaffiles.github.io/LeafFiles/assets/view-cards.png">
   <link rel="canonical" href="https://leaffiles.github.io/LeafFiles/">
   <link rel="alternate" hreflang="zh-CN" href="https://leaffiles.github.io/LeafFiles/">
   <link rel="alternate" hreflang="en" href="https://leaffiles.github.io/LeafFiles/en/">
@@ -61,9 +61,9 @@
       </div>
       <div class="hero-visual">
         <div class="orbit-label"><span class="tiny-sparkle" aria-hidden="true">✳</span> 给文件一个井井有条的家</div>
-        <button class="screenshot-button hero-window" data-image="./assets/interface-220.jpg" data-caption="LeafFiles 主界面 · 示例文件" aria-label="放大查看 LeafFiles 主界面截图">
+        <button class="screenshot-button hero-window" data-image="./assets/view-cards.png" data-caption="LeafFiles 2.8.0 卡片视图 · 示例文件" aria-label="放大查看 LeafFiles 主界面截图">
           <span class="window-top" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span><span>LeafFiles</span><span class="window-symbol">⌘</span></span>
-          <img class="hero-shot" src="./assets/interface-220.jpg" alt="LeafFiles 原生界面，含个人收藏、类型分类、多页签、图标视图和文件详情" width="2360" height="1496" fetchpriority="high">
+          <img class="hero-shot" src="./assets/view-cards.png" alt="LeafFiles 卡片视图中的照片和 PDF 封面，侧栏显示文件中转区" width="2360" height="1496" fetchpriority="high">
           <span class="enlarge-hint">↗ 查看界面</span>
         </button>
         <div class="floating-note"><span class="note-icon"><svg class="icon"><use href="#check"/></svg></span><div><strong>文件管理，回到熟悉的节奏。</strong><span>原生 SwiftUI · 专为 macOS</span></div></div>
@@ -74,22 +74,33 @@
     <div class="intro-strip wrap"><span>少一点来回折腾，<br>多一点得心应手。</span><p><svg class="icon"><use href="#tabs"/></svg> 多页签，自由切换</p><p><svg class="icon"><use href="#folder"/></svg> 文件分类，一眼找到</p><p><svg class="icon"><use href="#globe"/></svg> 中文 / English</p></div>
 
     <section class="release-section section-space wrap" id="whats-new" aria-labelledby="release-title">
-      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">更快选中文件，<br>常用处理随手做。</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
+      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">暂存文件，按正文查找</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
       <p class="release-status">正式版 v{{VERSION}} · Apple 芯片与 Intel 通用安装包</p>
       <aside class="maintenance-note" aria-labelledby="maintenance-title">
-        <p class="maintenance-label">2026.11.22 · 项目近况</p>
-        <h3 id="maintenance-title">专注文件管理，持续打磨日常体验。</h3>
-        <p>近期修复已完成回归验证，当前本机使用中暂未发现明显问题。LeafFiles 会围绕文件浏览、整理和管理持续完善，后续以界面优化、性能提升和问题修复为主，不扩展无关功能。</p>
-        <p class="maintenance-progress">v{{VERSION}} 带来鼠标框选、应用内打开方式，以及图片、PDF 和文本处理工具。</p>
+        <p class="maintenance-label">2026.11.30 · 正式发布</p>
+        <h3 id="maintenance-title">快捷键与 Dock 修复</h3>
+        <p>回车默认重命名，可在设置中改为打开。切换应用图标时保留 Dock 对 LeafFiles 的引用。</p>
         <p class="maintenance-progress">可通过终端命令安装，或在应用内检查更新。</p>
         <div class="maintenance-links"><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/releases/tag/v{{VERSION}}">查看 v{{VERSION}} 更新 <span aria-hidden="true">↗</span></a><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues">反馈问题 <span aria-hidden="true">↗</span></a></div>
       </aside>
       <div class="release-grid">
-        <article class="release-card"><span class="release-number">01 / 框选与拖放</span><h3>拖动就能选中，<br>批量操作更直接。</h3><p>在列表和图标视图从空白处拖动框选。图标可成组拖动，拖入时显示目标文件夹。</p><p class="release-note">向上框选时首行保持可见，多选后按 Delete 可移到废纸篓。</p></article>
-        <article class="release-card"><span class="release-number">02 / 打开方式与预览</span><h3>在应用内选应用，<br>下次沿用选择。</h3><p>可按扩展名记住打开方式。右侧详细信息可预览本地文件和文件夹内容。</p><p class="release-note">在压缩包预览中可提取选中的文件和文件夹。</p></article>
-        <article class="release-card"><span class="release-number">03 / 图片、PDF 与文本</span><h3>常用文件工具，<br>右键就能用。</h3><p>旋转、缩放或转换图片，合并、提取或旋转 PDF 页面。</p><p class="release-note">批量重命名可套用示例，也可从模板新建文件或编辑纯文本。</p></article>
+        <article class="release-card release-card-preview">
+          <h3>文件中转区</h3>
+          <p>把文件、文件夹和搜索结果暂存在侧边抽屉或顶部中转站，再统一复制、移动或分享。</p>
+          <button class="screenshot-button release-preview" data-image="./assets/file-shelf-management.png" data-caption="中转区管理页面中的示例文件及其所在位置" aria-label="放大查看文件中转区截图"><img src="./assets/file-shelf-management.png" width="2240" height="1236" alt="中转区管理页面中的示例文件及其所在位置" loading="lazy"></button>
+        </article>
+        <article class="release-card release-card-preview">
+          <h3>搜索正文</h3>
+          <p>勾选「包含正文」可查找 2 MB 以内的纯文本，结果显示高亮片段。</p>
+          <button class="screenshot-button release-preview" data-image="./assets/style-preview-search.png" data-caption="搜索结果中的高亮正文片段" aria-label="放大查看搜索正文截图"><img src="./assets/style-preview-search.png" width="1520" height="1120" alt="搜索结果中的高亮正文片段" loading="lazy"></button>
+        </article>
+        <article class="release-card release-card-preview">
+          <h3>卡片视图</h3>
+          <p>在工具栏切换详细信息、大图标与卡片。卡片放大图片和 PDF 封面的预览。</p>
+          <button class="screenshot-button release-preview" data-image="./assets/view-cards.png" data-caption="卡片视图中的图片缩略图和 PDF 封面" aria-label="放大查看卡片视图截图"><img src="./assets/view-cards.png" width="2360" height="1496" alt="卡片视图中的图片缩略图和 PDF 封面" loading="lazy"></button>
+        </article>
       </div>
-      <p class="release-credit">感谢 <a href="https://github.com/KaKi87">@KaKi87</a> 提出应用内设置的建议。<a href="#thanks">认识这些贡献者 ↗</a></p>
+      <p class="release-credit">本版反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">Dock 图标</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">回车与重命名</a></p>
     </section>
 
     <section class="features section-space wrap" id="features" aria-labelledby="features-title">
