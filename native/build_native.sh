@@ -87,6 +87,7 @@ cp "$ROOT/native/vendor/sparkle/LICENSE" "$APP/Contents/Resources/ThirdParty/Spa
 cp "$BUILD/$NAME-universal" "$APP/Contents/MacOS/$NAME"
 chmod +x "$APP/Contents/MacOS/$NAME"
 cp "$ROOT/native/Info.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist" >/dev/null
 # Preserve the classic icon for the runtime Dock option; use the green icon
 # as the signed bundle icon shown by Finder, Launchpad and the inactive Dock.

@@ -6,7 +6,7 @@
 
 [Product website](https://leaffiles.github.io/LeafFiles/en/) · [Latest release](https://github.com/LeafFiles/LeafFiles/releases/latest)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: LeafFiles 1.0](https://img.shields.io/badge/License-LeafFiles%201.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-black.svg)](#installation)
 [![Swift](https://img.shields.io/badge/Swift-5-orange.svg)](#tech-stack)
 [![Tests](https://img.shields.io/badge/tests-1510%20passing-brightgreen.svg)](#testing)
@@ -15,6 +15,12 @@
 LeafFiles brings everyday file browsing and organization into one window. Switch between folders in tabs, find files with the path bar and categories, review storage usage, organize app attachments and manage Android files. Supports Simplified Chinese, English and macOS dark mode.
 
 ![Main window](docs/screenshots/interface-refresh.jpg)
+
+## License
+
+Individuals and organizations may install the unmodified official app for free at work, including to manage files for paying clients. Anyone may inspect the source. Noncommercial use, modification, builds and free redistribution are permitted with the license and notices. Commercial use of the newly licensed source in products, paid services offering the software’s functionality, and resale require prior written permission from the relevant rights holder. Third-party components retain their own licenses. The full agreement is in Chinese.
+
+[Full license](LICENSE) · [Commercial licensing inquiries](https://github.com/LeafFiles/LeafFiles/issues/new) · [MIT license for v2.8.1 and previously released versions](https://github.com/LeafFiles/LeafFiles/blob/v2.8.1/LICENSE)
 
 ---
 

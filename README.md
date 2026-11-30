@@ -6,7 +6,7 @@
 
 [产品官网](https://leaffiles.github.io/LeafFiles/) · [下载最新版](https://github.com/LeafFiles/LeafFiles/releases/latest)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![许可：LeafFiles 1.0](https://img.shields.io/badge/License-LeafFiles%201.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-black.svg)](#安装)
 [![Swift](https://img.shields.io/badge/Swift-5-orange.svg)](#技术栈)
 [![Tests](https://img.shields.io/badge/tests-1510%20passing-brightgreen.svg)](#测试)
@@ -15,6 +15,12 @@
 LeafFiles 面向日常文件浏览与整理：在多页签间切换目录，通过路径栏和分类查找文件，在同一界面查看空间占用、整理应用附件与管理安卓设备。支持简体中文、English 和 macOS 深色模式。
 
 ![主界面](docs/screenshots/interface-refresh.jpg)
+
+## 使用许可
+
+个人和企业都可以免费使用未经修改的官方 App 办公，包括处理有偿项目的文件。源码可查看，非商业用途可修改、构建和免费分发。将新版源码用于商业产品、对外收费提供软件功能或转售，须先取得权利人的书面授权。第三方组件各依原许可。
+
+[完整协议](LICENSE) · [商业授权联系入口](https://github.com/LeafFiles/LeafFiles/issues/new) · [v2.8.1 及此前版本的 MIT 许可](https://github.com/LeafFiles/LeafFiles/blob/v2.8.1/LICENSE)
 
 ---
 
