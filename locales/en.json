@@ -572,12 +572,8 @@
   "LeafFiles：在 Mac 上暂存文件、搜索正文，或用更大的卡片浏览照片和 PDF。": "LeafFiles: collect files, search their contents and browse photos and PDFs in larger cards on your Mac.",
   "LeafFiles 2.8.0 卡片视图 · 示例文件": "LeafFiles 2.8.0 Cards view · sample files (Chinese interface)",
   "LeafFiles 卡片视图中的照片和 PDF 封面，侧栏显示文件中转区": "Photo and PDF previews in LeafFiles Cards view, with File Shelf in the sidebar",
-  "暂存文件，按正文查找": "Collect files and search their contents",
   "2026.11.30 · 正式发布": "2026.11.30 · STABLE RELEASE",
-  "快捷键与 Dock 修复": "Keyboard and Dock fixes",
-  "回车默认重命名，可在设置中改为打开。切换应用图标时保留 Dock 对 LeafFiles 的引用。": "Return renames by default and can be set to open items. Switching app icons preserves the Dock reference.",
   "文件中转区": "File Shelf",
-  "把文件、文件夹和搜索结果暂存在侧边抽屉或顶部中转站，再统一复制、移动或分享。": "Collect files, folders and search results in a side drawer or at the top of the screen, then copy, move or share them together.",
   "中转区管理页面中的示例文件及其所在位置": "Sample files and their locations in File Shelf management",
   "放大查看文件中转区截图": "Enlarge the File Shelf screenshot",
   "搜索正文": "Search file contents",
@@ -590,5 +586,9 @@
   "放大查看卡片视图截图": "Enlarge the Cards view screenshot",
   "Dock 图标": "Dock icon",
   "回车与重命名": "Return and renaming",
-  "本版反馈 ·": "Feedback addressed in this release ·"
+  "本版反馈 ·": "Feedback addressed in this release ·",
+  "让最新下载的文件排在前面": "Find your latest downloads first",
+  "按修改日期混排文件和文件夹": "Sort files and folders together by date",
+  "打开排序菜单，取消勾选「文件夹优先」，再选「修改日期」和降序。最近修改的项目会排在顶部。": "Turn off Folders First in the sort menu, choose Date Modified, then select descending order. The most recently modified items appear at the top.",
+  "首次打开新版时，窗口会指引你把文件加入中转区，再一起复制、移动或分享。指引只出现一次。": "On first launch, a one-time guide shows how to collect files in File Shelf, then copy, move or share them together."
 }
