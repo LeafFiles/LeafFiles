@@ -12,6 +12,8 @@ struct FileTransferProgress {
 struct FileTransferOutcome {
     var completed: [URL] = []
     /// UU Remote completes the actual transfer independently after receiving its marker.
+    var conflicts: [String] = []
+    var createdParents: [String: ComparisonStamp] = [:]
     var delegatedRemoteTransfers = 0
     var moves: [FileMoveRecord] = []
     var failures: [String] = []
@@ -20,10 +22,12 @@ struct FileTransferOutcome {
     var destination: URL?
     var isMoving = false
     var clipboardGeneration: Int?
+    var jobID: UUID?
 
     var summary: String {
         let finished = L("operation.finished", "已完成 %d 项，失败 %d 项%@", completed.count,
                          failures.count, cancelled ? L("operation.cancelledSuffix", "（已取消）") : "")
+        if !conflicts.isEmpty { return finished + " · " + L("compare.conflictsCount", "%d 项冲突", conflicts.count) }
         guard delegatedRemoteTransfers > 0 else { return finished }
         return finished + " · " + L("operation.uuRemotePending", "已交由 UU 远程接收，请在 UU 远程中查看传输结果")
     }
@@ -110,20 +114,33 @@ enum FileTransferService {
         }
         return Int32(COPYFILE_CONTINUE)
     }
-    private static func copy(_ source: URL, to target: URL, token: ScanCancellation,
-                             update: @escaping (Int64, String) -> Void) throws {
+    private static func withCopyState(token: ScanCancellation, update: @escaping (Int64, String) -> Void,
+                                      action: (copyfile_state_t) -> Int32) throws {
         guard let state = copyfile_state_alloc() else { throw POSIXError(.ENOMEM) }
         defer { copyfile_state_free(state) }
         let context = CopyContext(token: token, update: update)
         let raw = Unmanaged.passUnretained(context).toOpaque()
         copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), raw)
         copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(callback, to: UnsafeRawPointer.self))
-        let flags = copyfile_flags_t(COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
-        let result = source.withUnsafeFileSystemRepresentation { from in
-            target.withUnsafeFileSystemRepresentation { to in Darwin.copyfile(from, to, state, flags) }
-        }
+        let result = action(state)
         if result != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         withExtendedLifetime(context) {}
+    }
+
+    static func copyFile(from: Int32, to: Int32, token: ScanCancellation,
+                         update: @escaping (Int64, String) -> Void) throws {
+        try withCopyState(token: token, update: update) { state in
+            fcopyfile(from, to, state, copyfile_flags_t(COPYFILE_ALL))
+        }
+    }
+    private static func copy(_ source: URL, to target: URL, token: ScanCancellation,
+                             update: @escaping (Int64, String) -> Void) throws {
+        try withCopyState(token: token, update: update) { state in
+            let flags = copyfile_flags_t(COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
+            return source.withUnsafeFileSystemRepresentation { from in
+                target.withUnsafeFileSystemRepresentation { to in Darwin.copyfile(from, to, state, flags) }
+            }
+        }
     }
 
     static func transfer(_ items: [FileItem], to directory: URL, mode: FSEngine.TransferMode,

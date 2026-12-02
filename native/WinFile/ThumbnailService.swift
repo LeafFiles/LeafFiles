@@ -131,3 +131,28 @@ actor ThumbnailService {
         }, onCancel: { QLThumbnailGenerator.shared.cancel(request) })
     }
 }
+
+/// Only visible card tiles submit work. Enumerate at most one shallow directory at a time.
+actor FolderCoverSource {
+    static let shared = FolderCoverSource()
+    struct Source {
+        let url: URL
+        let version: String
+    }
+
+    func firstImage(in directory: URL) -> Source? {
+        guard !Task.isCancelled, directory.isFileURL else { return nil }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
+        guard let children = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: Array(keys),
+                options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants, .skipsPackageDescendants]) else { return nil }
+        var candidates: [Source] = []
+        for _ in 0..<32 {
+            guard !Task.isCancelled, let url = children.nextObject() as? URL else { break }
+            guard ["jpg", "jpeg", "png", "heic", "webp", "tif", "tiff"].contains(url.pathExtension.lowercased()),
+                  let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
+                  info.isSymbolicLink != true else { continue }
+            candidates.append(Source(url: url, version: "\(info.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(info.fileSize ?? 0)"))
+        }
+        return candidates.min { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending }
+    }
+}

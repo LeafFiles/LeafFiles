@@ -178,6 +178,9 @@ struct SettingsView: View {
                         ForEach(FileReturnAction.allCases, id: \.self) { Text($0.title).tag($0) }
                     }.labelsHidden().frame(width: 170)
                 }
+                settingsRow(L("globalSearch.title", "全局搜索文件"), compact: compact) {
+                    GlobalSearchShortcutControl()
+                }
                 settingsRow(L("settings.shortcuts.open", "打开所选项目"), compact: compact) { Text("⌘O / ⌘↓") }
                 settingsRow(L("settings.shortcuts.rename", "重命名所选项目"), compact: compact) { Text("F2") }
             }

@@ -9,7 +9,7 @@
 [![License: LeafFiles 1.0](https://img.shields.io/badge/License-LeafFiles%201.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-black.svg)](#installation)
 [![Swift](https://img.shields.io/badge/Swift-5-orange.svg)](#tech-stack)
-[![Tests](https://img.shields.io/badge/tests-1510%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-1664%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/LeafFiles/LeafFiles)](../../releases/latest)
 
 LeafFiles brings everyday file browsing and organization into one window. Switch between folders in tabs, find files with the path bar and categories, review storage usage, organize app attachments and manage Android files. Supports Simplified Chinese, English and macOS dark mode.
@@ -52,7 +52,13 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 As of October 26, 2026, the recent fixes have passed regression checks, with no obvious issues found in local use. LeafFiles will stay focused on browsing, organizing and managing files. Future work will prioritize interface improvements, performance and bug fixes; unrelated features are outside the project’s scope. Please report any issues on [GitHub](https://github.com/LeafFiles/LeafFiles/issues).
 
-## What’s new in v2.8.1
+## What’s new in v2.9.0
+
+Open **Storage Cleanup → Software Cleanup** to analyze apps installed on this Mac. Browse their data folders and attributed downloads, or open QQ’s received-files view. File Shelf previews, search, split-workspace comparison and the transfer center have also been updated.
+
+[Release notes and community credits](docs/releases/v2.9.0.md)
+
+### v2.8.1
 
 - To see the most recently modified items at the top, turn off **Folders First** in the sort menu, choose **Date Modified**, and switch to descending order. Folders First is on by default.
 - The first time you open this version, the main window shows how to collect files in File Shelf. Choose **Open File Shelf** to try it or **Got It** to dismiss. The guide appears once across windows and restarts.
@@ -164,6 +170,21 @@ See the [v2.2.0 release notes](docs/releases/v2.2.0.md), [release QA record](doc
 ![Home Quick Access and sidebar colors](docs/screenshots/home-quick-access-220.jpg)
 
 ## Features
+
+### Saved workspaces and folder comparison
+
+- Open two folders in split view and choose **Save workspace** from the menu beside the grouped tabs. Open the saved pair from the sidebar to restore its folders, orientation, and focused pane. Right-click to rename or remove it. If a folder has moved or its drive is offline, you can reconnect that pane.
+- Choose **Compare panes** from the same menu. Filter by status or switch to **All items** to select ordinary files for byte-by-byte verification. Comparison supports local and directly attached drives. Symbolic links, nested mounts, and packages appear as skipped entries.
+- Check the source and destination, select missing files or empty folders, then choose **Preview copy**. Review the paths, count, and size before writing. Files retain their relative paths. If a destination appears after the preview, LeafFiles reports a conflict. Overlapping folders support read-only comparison.
+- **Save search** in advanced search keeps the folder, filters, recursion, and text recognition options. Open the entry in the sidebar to search current files. Choose **Update saved search** to keep edits.
+- Open **Transfer Center** in any window to see local copy, move, and missing-file jobs for this session. Jobs run in submission order and continue when you close the originating tab. Expand a result to reveal completed files or retry unfinished items.
+
+### Folder views, document browsing, and handoff
+
+- In a local folder, open the layout menu and choose **Remember Display for This Folder** to restore its layout and sort order across tabs. In Cards view, you can also enable photo covers for the subfolders in this folder.
+- Choose **Browse Documents…** in the same menu to expand folders and preview documents side by side. The arrow keys change the selection and the full path stays visible.
+- In the File Shelf, select files and choose **Create ZIP…** to package items from multiple folders. **Show Archive** reveals the result. **WeChat Files** on the home page opens the local attachment browser.
+- Under **More Filters** in File Search, enable image text recognition to find words inside local PNG and JPEG images. Clear the local text index from the same controls. In **Settings → Shortcuts**, record a global shortcut to open File Search while LeafFiles runs in the background.
 
 ### Browsing & navigation
 
@@ -410,6 +431,8 @@ Non-video files download a verified, read-only local copy with progress and canc
 Add `--skip-device-tests` to skip real-device file operations and browsing when an Android device is connected.
 
 Runs three modes in sequence: command-line logic tests → tests inside the real app bundle → UI smoke tests. If an MTP-ready Android device is connected, it also runs real device file operations.
+
+The v2.9.0 release passed 1,664 checks each on Apple silicon and Intel/Rosetta, plus installer and signed-update checks. [Release QA](docs/qa/2026-12-02-release-2.9.0.md).
 
 Final v2.2.0 release: **1,320 checks each on arm64 and Intel/Rosetta, 0 failures**, excluding physical-device operations. Four signature/tamper checks and eleven installation/migration/rollback scenarios passed. Pane collapse/reopening, width restoration and Home colors were verified in the interface. See the [release QA record](docs/qa/2026-10-26-release-2.2.0.md).
 

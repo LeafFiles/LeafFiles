@@ -30,10 +30,12 @@ CORE=(
   "$SRC/FSEngine.swift"
   "$SRC/FileClipboard.swift"
   "$SRC/FileShelfStore.swift"
+  "$SRC/FileShelfDrop.swift"
   "$SRC/FileShelfPlacement.swift"
   "$SRC/QuickLookService.swift"
   "$SRC/DirectoryWatcher.swift"
   "$SRC/BrowserSession.swift"
+  "$SRC/ImageTextIndex.swift"
   "$SRC/FileSearchCriteria.swift"
   "$SRC/FileSearchModel.swift"
   "$SRC/BatchRenameService.swift"
@@ -44,16 +46,24 @@ CORE=(
   "$SRC/DuplicateFileService.swift"
   "$SRC/FileOperationHistory.swift"
   "$SRC/FileTransferService.swift"
+  "$SRC/SavedWorkflows.swift"
+  "$SRC/FolderComparison.swift"
+  "$SRC/ComparisonCopy.swift"
+  "$SRC/LocalTransferCenter.swift"
   "$SRC/BrowserModel.swift"
   "$SRC/TabManager.swift"
   "$SRC/ActiveTabReader.swift"
   "$SRC/TabDiagnostics.swift"
   "$SRC/AppDataService.swift"
+  "$SRC/SoftwareDataService.swift"
+  "$SRC/DownloadAttribution.swift"
+  "$SRC/QQReceivedFilesService.swift"
   "$SRC/StorageCleanupService.swift"
   "$SRC/StorageCleanupModel.swift"
   "$SRC/WeChatCleanupService.swift"
   "$SRC/WeChatCleanupModel.swift"
   "$SRC/ArchiveService.swift"
+  "$SRC/ArchiveWindowsNames.swift"
   "$SRC/ArchiveExtraction.swift"
   "$SRC/ArchivePreview.swift"
   "$SRC/ArchivePreviewModel.swift"
@@ -89,7 +99,11 @@ echo
 echo "== 2) 构建应用并在真实 bundle 中测试 =="
 "$ROOT/native/build_native.sh" --in-place >/dev/null
 APP="$(cat "$BUILD/last-built-app-path")"
-"$APP/Contents/MacOS/WinFile" "${TEST_ARGS[@]}"
+"$APP/Contents/MacOS/WinFile" "${TEST_ARGS[@]}" | awk '
+  { print }
+  /^通过 [0-9]+ 项，失败 [0-9]+ 项$/ { reported = 1 }
+  END { if (!reported) { print "应用测试在输出汇总前退出" > "/dev/stderr"; exit 1 } }
+'
 
 echo
 echo "== 3) 页签切换冒烟测试（真实界面像素比对）=="

@@ -5,6 +5,7 @@
 //     ./native/run_native_tests.sh
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import AVFoundation
 import ImageIO
@@ -168,6 +169,12 @@ enum NativeTestSuite {
         }
         defer { try? FileManager.default.removeItem(at: sandbox) }
 
+        if CommandLine.arguments.contains("--benchmark-folder-comparison") {
+            do { try benchmarkFolderComparison(sandbox) }
+            catch { check("目录比较基准完成", false, error.localizedDescription) }
+            return
+        }
+
         // Test-only operations must not replace the user's preferences or clipboard on exit.
         let defaults = UserDefaults.standard
         let preferenceKeys = ["StartFolderPath", "ViewLayout", "ShowHiddenFiles", "SortField", "SortAscending",
@@ -220,6 +227,7 @@ enum NativeTestSuite {
                 try testOperations(sandbox)
                 try testArchive()
                 try testArchiveMacMetadata(sandbox)
+                try testWindowsZip(sandbox)
                 try testExpandedArchives(sandbox)
             } catch {
                 TestReporter.shared.failures.append("异常：\(error.localizedDescription)")
@@ -238,6 +246,9 @@ enum NativeTestSuite {
             try testNetworkMountChanges(sandbox)
             try testOperations(sandbox)
             try testFileShelf(sandbox)
+            try testFoldWorkflows(sandbox)
+            try testDeliveryWorkflows(sandbox)
+            try testFileShelfImageDrop(sandbox)
             try testFileProcessing(sandbox)
             try testCategoryView(sandbox)
             try testHomeAndThisPC(sandbox)
@@ -264,6 +275,7 @@ enum NativeTestSuite {
             testCustomPagesNotReportedEmpty()
             try testArchive()
             try testArchiveMacMetadata(sandbox)
+            try testWindowsZip(sandbox)
             try testExpandedArchives(sandbox)
             testArchiveDirectoryNavigation()
             try testArchivePreview(sandbox)
@@ -279,6 +291,8 @@ enum NativeTestSuite {
             testSidebarCategories()
             try testLanguageSelection()
             try testStorageCleanup(sandbox)
+            try testSoftwareDataDiscovery(sandbox)
+            try testQQReceivedFiles(sandbox)
             try testBaiduDownloads(sandbox)
             try testCleanupSources(sandbox)
             try testGeneralWeChatAttachments(sandbox)
@@ -356,6 +370,142 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testFoldWorkflows(_ sandbox: URL) throws {
+        let fm = FileManager.default
+        let root = sandbox.appendingPathComponent("fold-workflows", isDirectory: true)
+        let folders = ["Photos", "Contracts", "Other"].map { root.appendingPathComponent($0, isDirectory: true) }
+        let destination = root.appendingPathComponent("Output", isDirectory: true)
+        for folder in folders + [destination] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let store = UserDefaults.standard
+        let keys = ["FolderDisplays.v1", "PhotoFolderCoverPaths.v1", "ViewLayout", "SortField", "SortAscending", "SortFoldersFirst"]
+        let original = keys.map { store.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, original) { store.set(value, forKey: key) } }
+        let engine = FSEngine()
+        engine.restrictScopeForTesting([root])
+        let tab = BrowserModel(engine: engine, startDirectory: folders[0])
+        let second = BrowserModel(engine: engine, startDirectory: folders[0])
+        tab.toggleFolderDisplay()
+        let baseline = FolderDisplay.defaults
+        tab.setLayout(.cards)
+        tab.sortByUser(field: .size, ascending: false, foldersFirst: false)
+        check("目录显示设置同步到同目录的另一页签", second.layout == .cards && second.sortField == .size && !second.foldersFirst)
+        check("目录偏好不会改写应用默认值", FolderDisplay.defaults == baseline)
+        tab.selectFolder(folders[1]); tab.toggleFolderDisplay(); tab.setLayout(.details); tab.sortByUser(field: .modified)
+        tab.selectFolder(folders[0])
+        let record = SavedBrowserTab(model: tab)
+        let reopened = BrowserModel(engine: engine, startDirectory: nil)
+        try JSONDecoder().decode(SavedBrowserTab.self, from: JSONEncoder().encode(record)).apply(to: reopened)
+        check("会话恢复后使用照片目录的布局和排序", reopened.layout == .cards && reopened.sortField == .size && !reopened.sortAscendingFlag)
+        reopened.selectFolder(folders[1])
+        check("往返目录分别恢复布局", reopened.layout == .details && reopened.sortField == .modified)
+        reopened.selectFolder(folders[2])
+        check("离开已配置目录恢复页签基线", reopened.layout.rawValue == baseline.layout && reopened.sortField.rawValue == baseline.sort)
+        tab.toggleFolderCovers()
+        check("封面试验仅对指定目录生效", tab.showsFolderCovers && second.showsFolderCovers && !reopened.showsFolderCovers)
+        tab.toggleFolderDisplay()
+        check("清除单一目录偏好可恢复默认", !second.remembersFolderDisplay && tab.layout.rawValue == baseline.layout)
+        tab.selectFolder(folders[1])
+        check("清除目录设置保留其它目录偏好", tab.remembersFolderDisplay && tab.sortField == .modified)
+
+        let urls = folders.map { $0.appendingPathComponent("same.txt") }
+        for (i, url) in urls.enumerated() { try Data("content-\(i)".utf8).write(to: url) }
+        try Data("omit".utf8).write(to: folders[0].appendingPathComponent("not-selected.txt"))
+        let entries = urls.compactMap(FileShelfEntry.init)
+        let existing = destination.appendingPathComponent("Delivery.zip")
+        try Data("existing".utf8).write(to: existing)
+        let archive = try FileShelfEntry.compress(entries, to: destination, name: "Delivery", cancellation: ScanCancellation())
+        let output = destination.appendingPathComponent("Unpacked")
+        try fm.createDirectory(at: output, withIntermediateDirectories: true)
+        _ = try ArchiveService.extract(archive, to: output)
+        let restored = (fm.enumerator(at: output, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "txt" }
+        let actual = Set(try restored.map { try String(contentsOf: $0, encoding: .utf8) })
+        check("中转区跨三个来源只打包所选同名文件", restored.count == 3 && actual == Set(["content-0", "content-1", "content-2"]))
+        let previous = try Data(contentsOf: existing)
+        check("中转区打包在目标重名时保留现有文件", previous == Data("existing".utf8) && archive != existing)
+        try fm.moveItem(at: urls[0], to: folders[0].appendingPathComponent("moved.txt"))
+        try Data("replacement".utf8).write(to: urls[0])
+        do {
+            _ = try FileShelfEntry.compress(entries, to: destination, name: "Replaced", cancellation: ScanCancellation())
+            check("中转引用变化时拒绝打包", false)
+        } catch { check("中转引用变化时拒绝打包", !fm.fileExists(atPath: destination.appendingPathComponent("Replaced.zip").path)) }
+        let stopped = ScanCancellation(); stopped.cancel()
+        do {
+            _ = try FileShelfEntry.compress(Array(entries.dropFirst()), to: destination, name: "Cancelled", cancellation: stopped)
+            check("取消中转区打包不留下输出", false)
+        } catch ArchiveError.cancelled { check("取消中转区打包不留下输出", !fm.fileExists(atPath: destination.appendingPathComponent("Cancelled.zip").path)) }
+
+        let manager = TabManager(engine: engine, startDirectory: nil)
+        let attachmentTab = manager.activeTab
+        manager.openWeChatFiles(from: attachmentTab.model)
+        let attachments = attachmentTab.model.weChatCleanup
+        check("主页直达微信附件并提供首次扫描入口", attachmentTab.model.isWeChatAttachmentsView &&
+              attachments.waitsForAttachmentScan && attachments.source == "attachment" && !attachments.isScanning)
+        attachments.search = "合同"
+        let home = manager.newTab()
+        manager.openWeChatFiles(from: home.model)
+        check("再次打开微信文件复用已有页签和筛选", manager.activeTab === attachmentTab &&
+              manager.activeModel.weChatCleanup === attachments && attachments.search == "合同" && !attachments.isScanning)
+
+        let screenshots = root.appendingPathComponent("Screenshots")
+        try fm.createDirectory(at: screenshots, withIntermediateDirectories: true)
+        let indexDirectory = root.appendingPathComponent("OCR-cache")
+        let index = ImageTextIndex(directory: indexDirectory)
+        let png = screenshots.appendingPathComponent("001.png")
+        let jpeg = screenshots.appendingPathComponent("002.jpg")
+        func draw(_ line: String, at url: URL, type: NSBitmapImageRep.FileType) throws {
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 960, pixelsHigh: 200, bitsPerSample: 8,
+                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+                  let context = NSGraphicsContext(bitmapImageRep: rep) else { throw CocoaError(.fileWriteUnknown) }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 960, height: 200).fill()
+            (line as NSString).draw(at: CGPoint(x: 40, y: 72),
+                               withAttributes: [.font: NSFont.systemFont(ofSize: 48), .foregroundColor: NSColor.black])
+            NSGraphicsContext.restoreGraphicsState()
+            guard let bytes = rep.representation(using: type, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try bytes.write(to: url, options: .atomic)
+        }
+        try draw("ORBIT RECEIPT", at: png, type: .png)
+        try draw("项目合同确认", at: jpeg, type: .jpeg)
+        func find(_ text: String) -> FileScanReport {
+            FileSystemService.searchReport(under: screenshots, matching: text, includeImageText: true, imageIndex: index)
+        }
+        var coversChecked = false
+        Task {
+            let cover = await FolderCoverSource.shared.firstImage(in: screenshots)
+            let empty = await FolderCoverSource.shared.firstImage(in: root)
+            check("文件夹封面只读取直接子项，空目录可回退", cover?.url.lastPathComponent == "001.png" && empty == nil)
+            if let cover {
+                let box = await ThumbnailService.shared.thumbnail(for: cover.url, size: 128, version: cover.version)
+                check("照片目录封面通过现有缩略图服务生成", box.image != nil)
+            }
+            coversChecked = true
+        }
+        let coverDeadline = Date().addingTimeInterval(12)
+        while !coversChecked && Date() < coverDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        check("文件夹封面加载完成", coversChecked)
+        let cold = Date()
+        let english = find("ORBIT")
+        let warm = Date()
+        let chinese = find("合同")
+        let finished = Date()
+        let bytes = try fm.contentsOfDirectory(at: indexDirectory, includingPropertiesForKeys: [.fileSizeKey])
+            .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        print("  OCR sample · cold \(Int(warm.timeIntervalSince(cold) * 1000)) ms · warm \(Int(finished.timeIntervalSince(warm) * 1000)) ms · \(bytes) B")
+        check("PNG 截图仅按图片文字命中并附实际片段", english.items.map(\.name) == ["001.png"] &&
+              english.imageTextMatches.count == 1 && english.excerpts.values.first?.contains("ORBIT") == true)
+        check("JPEG 中文文字索引可重复查询", chinese.items.map(\.name) == ["002.jpg"] && chinese.imageTextMatches.count == 1)
+        try draw("SAMPLE INVOICE", at: png, type: .png)
+        check("替换截图后旧词失效，新词可检索", find("ORBIT").items.isEmpty && find("INVOICE").items.count == 1)
+        try fm.moveItem(at: jpeg, to: destination.appendingPathComponent("archived.jpg"))
+        check("移出范围的截图不再命中", find("合同").items.isEmpty)
+        let version = index.currentGeneration
+        try index.clear()
+        _ = try index.text(for: png, generation: version, cancelled: { false })
+        check("清除索引后旧扫描无法写回", !fm.fileExists(atPath: indexDirectory.path))
+    }
+
+    @MainActor
     private static func testFileShelf(_ sandbox: URL) throws {
         let suite = "local.leaffiles.tests.shelf.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { return }
@@ -394,11 +544,10 @@ enum NativeTestSuite {
         waitFor { !restored.isRefreshing }
         let outcome = FileTransferService.transfer([item(source)], to: destination, mode: .move,
                                                    token: ScanCancellation(), checkSource: { _ in entry.isCurrent }) { _ in }
-        check("同路径替换的文件标为失效，移动不会触及替代文件",
-              restored.unavailable.contains(entry.id) && outcome.completed.isEmpty &&
+        check("自动移除同路径替换的引用，移动不会触及替代文件",
+              restored.entries.isEmpty && restored.unavailable.isEmpty && outcome.completed.isEmpty &&
               outcome.failures.count == 1 && FileManager.default.fileExists(atPath: source.path))
-        restored.remove([entry])
-        check("移出中转区只清除引用", FileShelfStore(defaults: defaults).entries.isEmpty &&
+        check("自动清理结果在重启后保留，原文件和替代文件均还在", FileShelfStore(defaults: defaults).entries.isEmpty &&
               FileManager.default.fileExists(atPath: moved.path) && FileManager.default.fileExists(atPath: source.path))
         addition = nil
         restored.add([source, moved]) { addition = $0 }
@@ -435,6 +584,77 @@ enum NativeTestSuite {
               FileShelfStore(defaults: defaults).entries.map(\.id) == [moved.standardizedFileURL.path] &&
               (try? Data(contentsOf: source)) == Data("replacement".utf8) &&
               (try? Data(contentsOf: child)) == Data("child".utf8))
+
+        // Run these cases in their own defaults domain to model an app restart.
+        let homeFixture = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".leaffiles-shelf-test-" + UUID().uuidString)
+        try Data("legacy".utf8).write(to: homeFixture)
+        defer { try? FileManager.default.removeItem(at: homeFixture) }
+        let homeEntry = FileShelfEntry(homeFixture)!
+        var renumbered = try JSONSerialization.jsonObject(with: JSONEncoder().encode(homeEntry)) as! [String: Any]
+        renumbered.removeValue(forKey: "volumeUUID")
+        renumbered["device"] = homeEntry.device + 1
+        let migrationSuite = suite + ".migration"
+        let migrationDefaults = UserDefaults(suiteName: migrationSuite)!
+        defer { migrationDefaults.removePersistentDomain(forName: migrationSuite) }
+        let storageKey = "FileShelf.References.v1"
+        migrationDefaults.set(try JSONSerialization.data(withJSONObject: [renumbered]), forKey: storageKey)
+        let migratedShelf = FileShelfStore(defaults: migrationDefaults)
+        waitFor { !migratedShelf.isRefreshing }
+        check("家目录旧记录在设备号变化后恢复并持久化卷标识",
+              homeEntry.volumeUUID != nil && migratedShelf.entries == [homeEntry] && migratedShelf.unavailable.isEmpty &&
+              (try? JSONDecoder().decode([FileShelfEntry].self, from: migrationDefaults.data(forKey: storageKey) ?? Data())) == [homeEntry])
+        try FileManager.default.removeItem(at: homeFixture)
+        migratedShelf.refresh()
+        waitFor { !migratedShelf.isRefreshing }
+        check("迁移的旧记录在原图删除后自动清空", migratedShelf.entries.isEmpty)
+
+        let validationSuite = suite + ".validation"
+        let validationDefaults = UserDefaults(suiteName: validationSuite)!
+        defer { validationDefaults.removePersistentDomain(forName: validationSuite) }
+        let folder = sandbox.appendingPathComponent("shelf-deleted-parent", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let childURL = folder.appendingPathComponent("nested.txt")
+        try Data().write(to: childURL)
+        let deleted = try JSONEncoder().encode(FileShelfEntry(childURL)!)
+        var legacy = try JSONSerialization.jsonObject(with: deleted) as! [String: Any]
+        legacy.removeValue(forKey: "volumeUUID")
+        try FileManager.default.removeItem(at: folder)
+        let offlinePath = sandbox.appendingPathComponent("missing-on-offline-drive")
+        var offline = legacy
+        offline["path"] = offlinePath.path
+        offline["volumeUUID"] = UUID().uuidString
+        var otherVolume = offline
+        otherVolume["path"] = source.path
+        let denialDir = sandbox.appendingPathComponent("shelf-denied", isDirectory: true)
+        try FileManager.default.createDirectory(at: denialDir, withIntermediateDirectories: true)
+        let protectedFile = denialDir.appendingPathComponent("protected.txt")
+        try Data().write(to: protectedFile)
+        let protectedEntry = FileShelfEntry(protectedFile)!
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: denialDir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: denialDir.path) }
+        let protectedRecord = try JSONSerialization.jsonObject(with: JSONEncoder().encode(protectedEntry))
+        let records: [Any] = [legacy, offline, otherVolume, protectedRecord]
+        let key = "FileShelf.References.v1"
+        validationDefaults.set(try JSONSerialization.data(withJSONObject: records), forKey: key)
+        let validating = FileShelfStore(defaults: validationDefaults)
+        waitFor { !validating.isRefreshing }
+        check("启动自动清理父目录已删除的旧版引用，并写回存储",
+              !validating.entries.contains { $0.path == childURL.standardizedFileURL.path } &&
+              (try? JSONDecoder().decode([FileShelfEntry].self, from: validationDefaults.data(forKey: key) ?? Data())) == validating.entries)
+        check("卷离线或同名路径属于其他卷时保留引用",
+              validating.unavailable.isSuperset(of: [offlinePath.path, source.path]) && validating.entries.count == 3)
+        if getuid() != 0 {
+            check("无权访问时保留文件引用", validating.unavailable.contains(protectedEntry.id))
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: denialDir.path)
+        validating.refresh()
+        waitFor { !validating.isRefreshing }
+        check("访问权限恢复后中转记录重新可用", validating.entries.contains(protectedEntry) && !validating.unavailable.contains(protectedEntry.id))
+        try FileManager.default.removeItem(at: protectedFile)
+        waitFor({ !validating.entries.contains(protectedEntry) }, timeout: 15)
+        check("中转区空闲时也自动移除已删除的文件", !validating.entries.contains(protectedEntry))
+        validating.clear()
 
         let model = BrowserModel(engine: FSEngine(), startDirectory: sandbox)
         model.selectSidebarDestination(.fileShelf)
@@ -476,6 +696,44 @@ enum NativeTestSuite {
         check("侧边拖放提示贴近选定侧边并保留在屏幕内",
               rightHint.maxX == rightHandle.minX - 8 && rightHint.midY == rightHandle.midY &&
               leftHint.minX == leftHandle.maxX + 8 && visible.contains(rightHint) && visible.contains(leftHint))
+    }
+
+    @MainActor
+    private static func testFileShelfImageDrop(_ sandbox: URL) throws {
+        let destination = sandbox.appendingPathComponent("shelf-images", isDirectory: true)
+        let gif = Data(base64Encoded: "R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBCgABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7")!
+        let saved = try FileShelfDrop.saveImage(gif, in: destination)
+        let frames = CGImageSourceCreateWithURL(saved as CFURL, nil).map(CGImageSourceGetCount)
+        check("拖入动图保留 GIF 原始字节和两帧动画", saved.pathExtension == "gif" && frames == 2 && (try? Data(contentsOf: saved)) == gif)
+        check("相同表情重复导入复用文件", (try? FileShelfDrop.saveImage(gif, in: destination)) == saved)
+        check("私有空拖放标记不会生成图片", (try? FileShelfDrop.saveImage(Data(), in: destination)) == nil)
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let raw = NSPasteboardItem()
+        raw.setData(gif, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
+        let marker = NSPasteboardItem()
+        marker.setData(Data(), forType: NSPasteboard.PasteboardType("com.trolltech.qt.MimeTypeName"))
+        let file = NSPasteboardItem()
+        file.setString(saved.absoluteString, forType: .fileURL)
+        file.setData(gif, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
+        board.writeObjects([raw, marker, file])
+        let promised = NSItemProvider()
+        promised.registerFileRepresentation(forTypeIdentifier: UTType.gif.identifier, fileOptions: [], visibility: .all) { done in
+            done(saved, false, nil)
+            return nil
+        }
+        let qt = NSItemProvider(item: Data() as NSData, typeIdentifier: FileShelfDrop.qtMarker.identifier)
+        check("仅有 Qt 私有标记时提示复制，混合图片拖入时仍可导入",
+              FileShelfDrop.isPrivateOnly([qt]) && !FileShelfDrop.isPrivateOnly([qt, promised]))
+        let providers = FileShelfDrop.providers(from: board) + [promised]
+        let second = sandbox.appendingPathComponent("shelf-image-drops", isDirectory: true)
+        var result: ([URL], Int)?
+        Task { result = await FileShelfDrop.load(providers, directory: second) }
+        waitFor { result != nil }
+        let copy = second.appendingPathComponent(saved.lastPathComponent)
+        check("图片数据、文件 URL 和延迟交付的图片均能导入，空标记单独跳过",
+              result?.0 == [copy, saved, copy] && result?.1 == 1 && (try? Data(contentsOf: copy)) == gif)
     }
 
     @MainActor
@@ -814,6 +1072,288 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testSoftwareDataDiscovery(_ sandbox: URL) throws {
+        print("\n[普通软件的数据发现、归属与占用]")
+        let fm = FileManager.default
+        let home = sandbox.resolvingSymlinksInPath().appendingPathComponent("SoftwareDataHome", isDirectory: true)
+        let applications = home.appendingPathComponent("Applications", isDirectory: true)
+        func install(_ id: String, _ name: String, bundleName: String? = nil, in directory: URL? = nil) throws {
+            let contents = (directory ?? applications).appendingPathComponent((bundleName ?? name) + ".app/Contents", isDirectory: true)
+            try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info = ["CFBundleIdentifier": id, "CFBundleName": name, "CFBundlePackageType": "APPL"]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        func write(_ path: String, bytes: Int) throws -> URL {
+            let url = home.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 0x61, count: bytes).write(to: url)
+            return url
+        }
+        let notesID = "org.leaffilesfixture.notes"
+        let studioID = "org.leaffilesfixture.studio"
+        try install(notesID, "Fixture Notes")
+        try install(studioID, "Fixture Studio")
+        try install("org.leaffilesfixture.one", "Fixture Common", bundleName: "Fixture One")
+        try install("org.leaffilesfixture.two", "Fixture Common", bundleName: "Fixture Two")
+        let notebook = try write("Library/Application Support/\(notesID)/notebook.sqlite", bytes: 83)
+        let project = try write("Library/Application Support/Fixture Studio/Projects/work.txt", bytes: 101)
+        let projectRoot = project.deletingLastPathComponent().deletingLastPathComponent()
+        let canvas = try write("Library/Containers/\(studioID)/Data/Documents/canvas.png", bytes: 23)
+        let cache = try write("Library/Caches/\(studioID)/preview.bin", bytes: 57)
+        let other = try write("Library/Application Support/\(notesID).extra/unowned.bin", bytes: 307)
+        let sharedName = try write("Library/Application Support/Fixture Common/shared.bin", bytes: 53).deletingLastPathComponent()
+        try fm.createSymbolicLink(at: notebook.deletingLastPathComponent().appendingPathComponent("redirect"),
+                                  withDestinationURL: other.deletingLastPathComponent())
+        let logs = home.appendingPathComponent("Library/Logs", isDirectory: true)
+        try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+        let linkedLogs = logs.appendingPathComponent(studioID)
+        try fm.createSymbolicLink(at: linkedLogs, withDestinationURL: sharedName)
+
+        func path(_ url: URL) -> String { url.standardizedFileURL.path }
+        try install("org.leaffilesfixture.empty", "Unused App")
+        let catalog = SoftwareDataService.discover(home: home, applicationRoots: [applications], includeAllInstalled: true)
+        check("全部软件分析包含未找到数据目录的软件", catalog.contains { $0.id == "org.leaffilesfixture.empty" && $0.locations.isEmpty })
+        func tagDownload(_ path: String, source: String?) throws {
+            let file = try write("Downloads/" + path, bytes: 11)
+            if let source {
+                let tag = Data("0081;67bc0000;\(source);fixture".utf8)
+                let status = tag.withUnsafeBytes { setxattr(file.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
+                check("下载样本设置来源 " + path, status == 0)
+            }
+        }
+        try tagDownload("2026/notes.pdf", source: "Fixture Notes")
+        try tagDownload("studio.txt", source: studioID.uppercased())
+        try tagDownload("shared.txt", source: "Fixture Common")
+        try tagDownload("missing.txt", source: nil)
+        try tagDownload("unfinished.part", source: "Fixture Notes")
+        let inventory = DownloadAttribution.scan(home: home, apps: catalog)
+        check("按来源批量归属不同软件以及子目录中的下载", inventory.byApp[notesID]?.map(\.url.lastPathComponent) == ["notes.pdf"] && inventory.byApp[studioID]?.map(\.bytes) == [11])
+        check("同名和无来源下载列为待确认，跳过未完成下载", inventory.unassigned == 2 && inventory.byApp.count == 2 && !inventory.partial)
+        check("下载统计达到上限后标注不完整", DownloadAttribution.scan(home: home, apps: catalog, limit: 1).partial)
+        let apps = SoftwareDataService.discover(home: home, applicationRoots: [applications])
+        check("同名软件的公共目录和指向其他目录的日志链接均不归入软件",
+              apps.flatMap(\.locations).allSatisfy { path($0.url) != path(sharedName) && path($0.url) != path(linkedLogs) })
+        guard let notes = apps.first(where: { $0.id == notesID }), let studio = apps.first(where: { $0.id == studioID }) else {
+            check("根据已安装软件发现只有业务资料的应用和沙盒应用", false)
+            return
+        }
+        check("仅有支持数据的应用按可读名称展示且忽略近似目录",
+              notes.name == "Fixture Notes" && notes.locations.count == 1 &&
+              notes.locations.contains { path($0.url) == path(notebook.deletingLastPathComponent()) && $0.kind == .support })
+        check("同一应用按目录展示支持数据、容器和缓存",
+              studio.locations.contains { path($0.url) == path(projectRoot) && $0.kind == .support } &&
+              studio.locations.contains { path($0.url) == path(canvas.deletingLastPathComponent().deletingLastPathComponent()) && $0.kind == .container } &&
+              studio.locations.contains { path($0.url) == path(cache.deletingLastPathComponent()) && $0.kind == .cache })
+        let notesUsage = SoftwareDataService.measure(notes.locations)
+        check("统计个人数据库占用时不跟随指向其他目录的链接", notesUsage.count == 1 &&
+              notesUsage.first?.bytes == 83 && notesUsage.first?.fileCount == 1 &&
+              notesUsage.first?.isReadable == true && notesUsage.first?.isPartial == false)
+        let studioUsage = SoftwareDataService.measure(studio.locations)
+        check("各目录显示自身用量且跨目录汇总没有重复",
+              studioUsage.reduce(Int64(0)) { $0 + $1.bytes } == 181 && studioUsage.reduce(0) { $0 + $1.fileCount } == 3)
+        let support = studio.locations.filter { $0.kind == .support }
+        _ = try write("Library/Application Support/Fixture Studio/Projects/work-copy.txt", bytes: 7)
+        check("扫描触及条目上限时标明统计不完整", SoftwareDataService.measure(support, entryLimit: 1).first?.isPartial == true)
+        if geteuid() != 0 {
+            let permissions = try fm.attributesOfItem(atPath: projectRoot.path)[.posixPermissions] as? NSNumber
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: projectRoot.path)
+            defer { try? fm.setAttributes([.posixPermissions: permissions ?? 0o700], ofItemAtPath: projectRoot.path) }
+            let inaccessible = SoftwareDataService.measure(support).first
+            check("没有读取权限的目录显示未能完整统计", inaccessible?.isReadable == false && inaccessible?.isPartial == true)
+        }
+        let config = StorageCleanupConfiguration(home: home, kinds: [.cache, .log], bundleIDs: [studioID], minimumAgeDays: 0)
+        let candidates = StorageCleanupService.scan(config, running: []).files
+        check("软件业务资料可统计，清理候选仅包含本软件的缓存",
+              candidates.map(\.url) == [cache] && fm.fileExists(atPath: project.path) && fm.fileExists(atPath: notebook.path))
+
+        let domain = "WinFile.SoftwareDataTest." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = StorageCleanupModel(home: home, defaults: defaults, softwareMode: true, applicationRoots: [applications])
+        let alternate = sandbox.appendingPathComponent("AlternateHome", isDirectory: true)
+        let altApps = alternate.appendingPathComponent("Applications", isDirectory: true)
+        let altID = "org.thirdparty.fieldwork"
+        try install(altID, "Fieldwork", in: altApps)
+        let altData = alternate.appendingPathComponent("Library/Application Support/Fieldwork")
+        try fm.createDirectory(at: altData, withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: altData.appendingPathComponent("field.txt"))
+        let alternateStore = StorageCleanupModel(home: alternate, defaults: defaults, softwareMode: true, applicationRoots: [altApps])
+        let browser = BrowserModel(engine: FSEngine(), startDirectory: nil, softwareCleanupModel: alternateStore)
+        browser.navigate(to: .weChatCleanup)
+        waitFor { !alternateStore.analysis.loading }
+        check("进入软件清理即分析当前安装目录内的陌生应用", alternateStore.analysis.apps.map(\.id) == [altID] && alternateStore.analysis.usage[altID]?.first?.bytes == 3)
+        browser.navigate(to: .storageCleanup)
+        try fm.removeItem(at: altApps.appendingPathComponent("Fieldwork.app"))
+        try install("org.thirdparty.sketch", "Portable Sketch", in: altApps)
+        browser.navigate(to: .weChatCleanup)
+        waitFor { !alternateStore.analysis.loading }
+        check("再次进入自动识别新安装与已移除的应用", alternateStore.analysis.apps.map(\.id) == ["org.thirdparty.sketch"] && alternateStore.analysis.usage[altID] == nil)
+        store.prepareSoftwarePage()
+        waitFor { !store.isDiscoveringSoftware }
+        waitFor { !store.analysis.loading }
+        check("不同设备的自动分析结果互相独立", Set(store.analysis.apps.map(\.id)) == Set(catalog.map(\.id)) && store.analysis.downloads.byApp[notesID]?.count == 1 && store.analysis.apps.allSatisfy { $0.id != "org.thirdparty.sketch" })
+        guard store.selectSoftware(studioID) else {
+            check("软件选择器包含自动发现的第三方应用", false)
+            return
+        }
+        store.prepareSelectedSoftware()
+        guard store.selectSoftware(notesID) else {
+            check("没有可清理缓存的应用仍可选择", false)
+            return
+        }
+        store.prepareSelectedSoftware()
+        waitFor { store.hasScanned && !store.isScanning && !store.isMeasuringSoftwareData }
+        check("切换后自动展示当前应用的数据，没有缓存也能查看",
+              store.softwareDataLocations.map { path($0.url) } == [path(notebook.deletingLastPathComponent())] &&
+              store.softwareDataUsage.count == 1 && store.softwareDataUsage.first?.bytes == 83 &&
+              store.result.files.isEmpty && store.selection.isEmpty)
+        let newLog = try write("Library/Logs/\(notesID)/activity.log", bytes: 13)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-30 * 86400)], ofItemAtPath: newLog.path)
+        store.refreshSelectedSoftware()
+        waitFor {
+            store.hasScanned && !store.isDiscoveringSoftware && !store.isScanning && !store.isMeasuringSoftwareData &&
+            store.softwareDataUsage.count == 2
+        }
+        check("刷新发现新增日志目录，更新占用与可清理文件",
+              store.softwareDataUsage.reduce(Int64(0)) { $0 + $1.bytes } == 96 &&
+              store.result.files.map(\.url) == [newLog] && store.selection.isEmpty)
+        try fm.removeItem(at: newLog.deletingLastPathComponent())
+        store.refreshSelectedSoftware()
+        waitFor {
+            store.hasScanned && !store.isDiscoveringSoftware && !store.isScanning && !store.isMeasuringSoftwareData &&
+            store.softwareDataUsage.count == 1
+        }
+        check("再次刷新移除消失的目录及候选，保留当前软件",
+              store.selectedSoftwareID == notesID && store.softwareDataUsage.first?.bytes == 83 &&
+              store.softwareDataLocations.count == 1 && store.result.files.isEmpty)
+    }
+
+    @MainActor
+    private static func testQQReceivedFiles(_ sandbox: URL) throws {
+        print("\n[QQ 接收文件：账号、文件归属与只读浏览]")
+        let fm = FileManager.default
+        let home = sandbox.resolvingSymlinksInPath().appendingPathComponent("QQReceivedHome", isDirectory: true)
+        let dataPath = "Library/Containers/com.tencent.qq/Data"
+        let accountBase = dataPath + "/Library/Application Support/QQ"
+        let firstFolder = accountBase + "/12345678/nt_data/File"
+        let secondFolder = accountBase + "/nt_qq_0123456789abcdef0123456789abcdef/nt_data/File"
+        func write(_ path: String, bytes: Int = 16) throws -> URL {
+            let url = home.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 0x61, count: bytes).write(to: url)
+            return url
+        }
+        func path(_ url: URL) -> String { url.standardizedFileURL.path }
+        func downloaded(_ name: String, by app: String) throws -> URL {
+            let url = try write("Downloads/" + name)
+            let tag = Data("0081;67bc0000;\(app);\(UUID().uuidString)".utf8)
+            let status = tag.withUnsafeBytes { data in
+                setxattr(url.path, "com.apple.quarantine", data.baseAddress, data.count, 0, XATTR_NOFOLLOW)
+            }
+            guard status == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            return url
+        }
+        let report = try write(firstFolder + "/2026-12/演示报告.pdf", bytes: 42)
+        let plainFile = try write(secondFolder + "/无后缀文件", bytes: 9)
+        let legacyFile = try write("Documents/Tencent Files/87654321/FileRecv/旧版表格.xlsx")
+        _ = try write(firstFolder + "/Thumb/preview.png")
+        _ = try write(firstFolder + "/ThumbTemp/incoming.jpg")
+        _ = try write(firstFolder + "/正在接收.zip.part")
+        let reportDate = Date(timeIntervalSince1970: 1_800_000_123)
+        try fm.setAttributes([.modificationDate: reportDate], ofItemAtPath: report.path)
+        let chatDatabase = try write(accountBase + "/12345678/nt_data/nt_db/messages.sqlite")
+        _ = try write(accountBase + "/12345678/nt_data/Pic/preview.jpg")
+        _ = try write("Downloads/普通下载.pdf")
+        let savedByQQ = try downloaded("群文件.pdf", by: "QQ")
+        let savedByBundle = try downloaded("收件截图.png", by: "com.tencent.qq")
+        _ = try downloaded("网页下载.pdf", by: "Safari")
+        _ = try downloaded("音乐.mp3", by: "QQMusic")
+        _ = try downloaded("尚未完成.zip.part", by: "QQ")
+        _ = try downloaded("普通子目录/归档.pdf", by: "QQ")
+        let custom = try write("Documents/QQ-Inbox/自选接收文件.odt")
+        let cache = try write("Library/Caches/com.tencent.qq/temporary.bin")
+        let firstRoot = home.appendingPathComponent(firstFolder)
+        try fm.createSymbolicLink(at: firstRoot.appendingPathComponent("redirect"), withDestinationURL: chatDatabase.deletingLastPathComponent())
+        try fm.createSymbolicLink(at: firstRoot.appendingPathComponent("linked-file"), withDestinationURL: chatDatabase)
+        let data = home.appendingPathComponent(dataPath, isDirectory: true)
+        let result = QQReceivedFilesService.scan(home: home, containerData: [data, data])
+        let receivedFiles = [report, plainFile, legacyFile, savedByQQ, savedByBundle]
+        let expectedFiles = Set(receivedFiles.map(path))
+        check("QQ 各账号的接收文件逐项列出，支持子目录和无后缀文件",
+              Set(result.files.map { path($0.url) }) == expectedFiles && result.files.count == expectedFiles.count)
+        let downloads = home.appendingPathComponent("Downloads")
+        let sharedDownloads = result.files.filter { path($0.url.deletingLastPathComponent()) == path(downloads) }
+        check("共享下载目录只收录明确由 QQ 保存的完整文件",
+              Set(sharedDownloads.map { path($0.url) }) == Set([path(savedByQQ), path(savedByBundle)]))
+        let explicitDownloads = QQReceivedFilesService.scan(home: home, containerData: [data], customFolder: downloads)
+        check("手动指定共享下载目录也保留来源筛选和去重",
+              Set(explicitDownloads.files.map { path($0.url) }) == expectedFiles && explicitDownloads.files.count == expectedFiles.count)
+        check("QQ 接收文件保留名称、逻辑大小及修改时间",
+              result.files.contains { $0.url.lastPathComponent == "演示报告.pdf" && $0.size == 42 && abs($0.modified.timeIntervalSince(reportDate)) < 1 })
+        check("QQ 根目录去重且排除缩略图、传输临时文件、数据库和普通下载",
+              Set(result.roots.map(path)) == Set([path(firstRoot), path(plainFile.deletingLastPathComponent()), path(legacyFile.deletingLastPathComponent()), path(downloads)]) &&
+              result.roots.count == 4 && result.inaccessible.isEmpty && !result.isPartial &&
+              !result.files.contains { !expectedFiles.contains(path($0.url)) })
+        check("QQ 扫描达到限额会标记统计不完整",
+              QQReceivedFilesService.scan(home: home, containerData: [data], entryLimit: 1).isPartial)
+        if geteuid() != 0 {
+            let permissions = try fm.attributesOfItem(atPath: firstRoot.path)[.posixPermissions] as? NSNumber
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: firstRoot.path)
+            defer { try? fm.setAttributes([.posixPermissions: permissions ?? 0o700], ofItemAtPath: firstRoot.path) }
+            let restricted = QQReceivedFilesService.scan(home: home, containerData: [data])
+            check("QQ 接收目录不可读时仍列出其他账号的文件并报告未能读取的位置",
+                  !restricted.inaccessible.isEmpty && restricted.files.contains { path($0.url) == path(plainFile) })
+        }
+
+        let applications = home.appendingPathComponent("Applications")
+        let info = ["CFBundleIdentifier": "com.tencent.qq", "CFBundleName": "QQ", "CFBundlePackageType": "APPL"]
+        let contents = applications.appendingPathComponent("QQ.app/Contents")
+        try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let domain = "WinFile.QQReceivedTest." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = StorageCleanupModel(home: home, defaults: defaults, softwareMode: true, applicationRoots: [applications])
+        let attachment = WeChatFile(url: chatDatabase, root: home, kind: .other, size: 16, modified: Date())
+        let chat = WeChatCleanupModel(initialResult: WeChatScanResult(files: [attachment], roots: [home]), homeDirectory: home, customRoots: [])
+        let browser = BrowserModel(engine: FSEngine(), startDirectory: nil, cleanupModel: chat, softwareCleanupModel: store)
+        browser.navigate(to: .weChatCleanup)
+        waitFor { !store.isDiscoveringSoftware }
+        browser.selectCleanupSoftware(QQReceivedFilesService.bundleID)
+        waitFor { store.hasScannedQQReceivedFiles && !store.isScanningQQReceivedFiles }
+        check("从软件列表选择 QQ 会直接展示接收文件",
+              store.selectedSoftwareID == QQReceivedFilesService.bundleID && store.showsQQReceivedFiles &&
+              Set(store.qqReceivedFiles.files.map { path($0.url) }) == expectedFiles)
+        var config = store.configuration
+        config.minimumAgeDays = 0
+        let candidates = StorageCleanupService.scan(config, running: [])
+        check("QQ 可清理清单只包含缓存", candidates.files.map { path($0.url) } == [path(cache)])
+        store.accept(candidates)
+        browser.selectAll()
+        browser.deleteSelection(permanently: true)
+        check("QQ 接收文件页的全选和删除快捷键不会操作隐藏的缓存或微信附件",
+              browser.activeStorageCleanup == nil && store.selection.isEmpty && !store.confirmsTrash &&
+              chat.selection.isEmpty && !chat.confirmsTrash && fm.fileExists(atPath: report.path))
+        store.setShowsQQReceivedFiles(false)
+        check("QQ 缓存清理页仍接收标准清理命令", browser.activeStorageCleanup === store)
+        store.setShowsQQReceivedFiles(true)
+        store.chooseQQReceivedFolder(custom.deletingLastPathComponent())
+        waitFor { store.hasScannedQQReceivedFiles && !store.isScanningQQReceivedFiles }
+        check("自选接收目录与各账号的自动结果合并",
+              Set(store.qqReceivedFiles.files.map { path($0.url) }) == expectedFiles.union([path(custom)]))
+        store.resetQQReceivedFolder()
+        waitFor { store.hasScannedQQReceivedFiles && !store.isScanningQQReceivedFiles }
+        check("恢复自动目录后清除自选位置的结果", Set(store.qqReceivedFiles.files.map { path($0.url) }) == expectedFiles)
+        store.refreshQQReceivedFiles()
+        browser.selectCleanupSoftware("wechat")
+        store.refreshSoftwareChoices()
+        waitFor { !store.isDiscoveringSoftware }
+        check("离开 QQ 后的异步刷新不会留下旧文件及扫描状态", store.qqReceivedFiles.files.isEmpty && !store.isScanningQQReceivedFiles)
+    }
+
+    @MainActor
     private static func testBaiduDownloads(_ sandbox: URL) throws {
         print("\n[百度网盘：下载目录、软件归属与清理保护]")
         let fm = FileManager.default
@@ -875,6 +1415,8 @@ enum NativeTestSuite {
         check("下载清理跳过占用文件", !moved && open.removed.isEmpty)
         let defaults = UserDefaults(suiteName: "WinFileBaiduTest-" + UUID().uuidString)!
         let store = StorageCleanupModel(home: home, defaults: defaults, softwareMode: true)
+        store.prepareSoftwarePage()
+        waitFor { !store.isDiscoveringSoftware }
         check("百度网盘与微信同级且可选择", store.softwareChoices.contains { $0.id == StorageCleanupService.baiduBundleID } && store.selectSoftware(StorageCleanupService.baiduBundleID))
         check("百度类别包含下载而其他软件不扩大", store.availableKinds == [.download, .cache, .log])
         store.accept(scan)
@@ -1179,6 +1721,8 @@ enum NativeTestSuite {
         check("全局撤销后空间清理列表自动刷新", integration.result.files.contains { $0.url == installer })
 
         let software = StorageCleanupModel(home: home, defaults: defaults, softwareMode: true)
+        software.prepareSoftwarePage()
+        waitFor { !software.isDiscoveringSoftware }
         let softwareIDs = software.softwareChoices.map(\.id)
         check("软件列表保留微信并发现本机缓存来源", softwareIDs.first == "wechat" && softwareIDs.contains("com.tinyspeck.slackmacgap") && softwareIDs.contains("com.google.chrome") && softwareIDs.contains("com.microsoft.vscode"))
         check("软件列表去重且排除系统及受保护来源", Set(softwareIDs).count == softwareIDs.count && !softwareIDs.contains { $0.hasPrefix("com.apple.") || $0.contains("spotify") })
@@ -1199,7 +1743,7 @@ enum NativeTestSuite {
         softwareBrowser.selectCleanupSoftware("com.microsoft.vscode")
         check("离开微信清空附件选择及待确认快照", !wechat.confirmsTrash && wechat.pendingTrashFiles.isEmpty && wechat.selection.isEmpty)
         check("选择软件切换全局操作模型", softwareBrowser.activeStorageCleanup === software && !softwareBrowser.isWeChatAttachmentsView)
-        software.scan(); waitFor { software.hasScanned && !software.isScanning }
+        waitFor { software.hasScanned && !software.isScanning }
         check("软件后台扫描只返回所选来源", !software.result.files.isEmpty && software.result.files.allSatisfy { $0.rule.bundleID == "com.microsoft.VSCode" && [.cache, .log].contains($0.rule.kind) })
         softwareBrowser.selectAll(); softwareBrowser.deleteSelection(permanently: true)
         check("软件全选及删除仍需确认且不跨来源", software.confirmsTrash && !software.pendingFiles.isEmpty && softwareBrowser.selectedIDs == software.selection)
@@ -1209,6 +1753,7 @@ enum NativeTestSuite {
         let sessionSoftware = StorageCleanupModel(home: home, defaults: defaults, softwareMode: true)
         let sessionBrowser = BrowserModel(engine: engine, startDirectory: nil, softwareCleanupModel: sessionSoftware)
         savedSoftware.apply(to: sessionBrowser)
+        waitFor { !sessionSoftware.isDiscoveringSoftware && sessionSoftware.selectedSoftwareID == "com.microsoft.vscode" }
         check("软件页签会话恢复所选软件", sessionBrowser.isWeChatCleanupView && sessionSoftware.selectedSoftwareID == "com.microsoft.vscode")
         check("软件子页按统一空间清理格式保存", savedSoftware.kind == "storageCleanup" && savedSoftware.cleanupSection == .software)
         check("软件子页共享侧边栏高亮与窗口标题", softwareBrowser.sidebarSelection == .storageCleanup && softwareBrowser.windowSubtitle == L("cleanup.title", "空间清理"))
@@ -1219,8 +1764,8 @@ enum NativeTestSuite {
         check("未知软件选择不改变当前来源", !software.selectSoftware("unknown.invalid") && software.selectedSoftwareID == "com.google.chrome")
         software.scanScope = "all"; software.scan()
         softwareBrowser.selectCleanupSoftware("com.tinyspeck.slackmacgap")
-        check("扫描途中切换软件取消旧任务", !software.isScanning && software.result.files.isEmpty && software.selectedSoftwareID == "com.tinyspeck.slackmacgap")
-        software.scan(); waitFor { software.hasScanned && !software.isScanning }
+        check("扫描途中切换软件清除旧来源", software.result.files.isEmpty && software.selectedSoftwareID == "com.tinyspeck.slackmacgap")
+        waitFor { software.hasScanned && !software.isScanning }
         check("旧扫描不会覆盖新软件结果", !software.result.files.isEmpty && software.result.files.allSatisfy { $0.rule.bundleID == "com.tinyspeck.slackmacgap" })
         softwareBrowser.selectCleanupSoftware("wechat")
         check("切回微信恢复附件页面路由", softwareBrowser.isWeChatAttachmentsView && softwareBrowser.activeStorageCleanup == nil)
@@ -4898,6 +5443,99 @@ enum NativeTestSuite {
     // MARK: - 压缩与解压
 
     @MainActor
+    private static func testWindowsZip(_ sandbox: URL) throws {
+        let fm = FileManager.default
+        let root = sandbox.appendingPathComponent("Windows ZIP")
+        let source = root.appendingPathComponent("资料")
+        let nested = source.appendingPathComponent("Nested")
+        let output = root.appendingPathComponent("Output")
+        for folder in [nested, output] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        func rejected(_ name: String) -> Bool {
+            do { try ArchiveService.validateWindowsComponent(name, path: name); return false }
+            catch ArchiveError.windowsName(let path, _) { return path == name }
+            catch { return false }
+        }
+        check("Windows 文件名识别保留设备和多重扩展名", ["con", "Nul.tar.gz", "lpt¹.txt", "com9", "AUX .txt"].allSatisfy(rejected))
+        check("Windows 文件名识别禁用字符、控制符和末尾空格或句点",
+              ["a?", "a*", "a:b", "a/b", "a\\b", "a|b", "a<b", "a>b", "a\"b", "a\nb", "a.", "a "].allSatisfy(rejected))
+        check("Windows 文件名保留合法中文、点文件和相似设备名",
+              ["资料.pdf", ".env", "COM10.txt", "auxiliary", " NUL.txt", "résumé.txt"].allSatisfy { !rejected($0) })
+        let problem = nested.appendingPathComponent("NUL.txt")
+        try Data([7]).write(to: problem)
+        do {
+            _ = try ArchiveService.compress([source], to: output, name: "checked", checkWindowsNames: true)
+            check("Windows 分享阻止嵌套的不兼容名称", false)
+        } catch ArchiveError.windowsName(let path, _) {
+            check("Windows 分享指出包内相对路径且保留源文件", path == "资料/Nested/NUL.txt" && (try? Data(contentsOf: problem)) == Data([7]))
+        }
+        check("Windows 分享失败清理暂存并保留空目标", try fm.contentsOfDirectory(atPath: output.path).isEmpty)
+        let regular = try ArchiveService.compress([source], to: output, name: "regular")
+        let regularContents = try ArchiveService.previewContents(regular)
+        defer { regularContents.close() }
+        check("普通 ZIP 仍允许源文件名", regularContents.entries.contains { $0.path == "资料/Nested/NUL.txt" })
+        try fm.moveItem(at: problem, to: nested.appendingPathComponent(".env"))
+        let ignored = source.appendingPathComponent("__MACOSX")
+        try fm.createDirectory(at: ignored, withIntermediateDirectories: false)
+        try Data().write(to: ignored.appendingPathComponent("AUX.txt"))
+        try fm.createSymbolicLink(at: source.appendingPathComponent("shortcut"), withDestinationURL: ignored)
+        let checked = try ArchiveService.compress([source, regular], to: output, name: "checked", checkWindowsNames: true)
+        let listing = try ArchiveService.previewContents(checked)
+        defer { listing.close() }
+        check("Windows 分享跨目录 ZIP 保留分组、隐藏文件和链接，跳过杂项",
+              listing.entries.contains { $0.path.hasSuffix("/资料/Nested/.env") } &&
+              listing.entries.contains { $0.path.hasSuffix("/资料/shortcut") && $0.isLink } &&
+              !listing.entries.contains { $0.path.contains("__MACOSX") })
+        let unicodeFile = nested.appendingPathComponent("季度报告.txt")
+        try Data([1, 2, 3]).write(to: unicodeFile)
+        let unicodeZip = try ArchiveService.compress([unicodeFile], to: output, name: "unicode", checkWindowsNames: true)
+        let bytes = try Data(contentsOf: unicodeZip)
+        // A single small member uses the first local header and the central header referenced by the end record.
+        let end = bytes.count - 22
+        func little16(_ offset: Int) -> Int {
+            Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
+        }
+        if end >= 30, Array(bytes[end..<(end + 4)]) == [0x50, 0x4b, 5, 6] {
+            let central = little16(end + 16) | little16(end + 18) << 16
+            let name = Data(unicodeFile.lastPathComponent.utf8)
+            check("Windows ZIP 在本地头和中央目录均明确标记 UTF-8 中文名",
+                  central + 46 + name.count <= end && little16(6) & 0x800 != 0 &&
+                  little16(central + 8) & 0x800 != 0 && bytes.subdata(in: (central + 46)..<(central + 46 + name.count)) == name)
+        } else { check("Windows ZIP 提供可读取的中央目录", false) }
+        let literal = ["-C", "@notes"].map { nested.appendingPathComponent($0) }
+        for url in literal { try Data([8]).write(to: url) }
+        let literalZip = try ArchiveService.compress(literal, to: output, name: "literal", checkWindowsNames: true)
+        let literalListing = try ArchiveService.previewContents(literalZip)
+        defer { literalListing.close() }
+        check("Windows ZIP 原样打包以横线或 @ 开头的文件", Set(literalListing.entries.map(\.path)) == ["-C", "@notes"])
+        let single = nested.appendingPathComponent("note.txt")
+        try Data().write(to: single)
+        do {
+            try ArchiveService.validateWindowsInputs(at: nested, names: ["note.txt", "NOTE.txt"], cancellation: ScanCancellation())
+            check("同级大小写冲突提示", false)
+        } catch ArchiveError.windowsName(let path, let reason) {
+            check("同级大小写冲突提示指明两个名称", path == "NOTE.txt" && reason.contains("note.txt"))
+        }
+        let engine = FSEngine()
+        engine.restrictScopeForTesting([root])
+        let model = BrowserModel(engine: engine, startDirectory: nested)
+        func waitForBrowser() {
+            let until = Date().addingTimeInterval(20)
+            while (model.isBusy || model.archiveProgress != nil) && Date() < until {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+            }
+        }
+        waitForBrowser()
+        model.selectedIDs = [FileItem.canonicalID(for: single)]
+        let clicked = model.sidebarContextItems(item: nil, ids: [FileItem.canonicalID(for: unicodeFile)])
+        model.compressSelection(clicked, to: output, checkWindowsNames: true)
+        waitForBrowser()
+        let fromMenu = try ArchiveService.previewContents(output.appendingPathComponent("季度报告.zip"))
+        defer { fromMenu.close() }
+        check("Windows 压缩使用右键目标而非之前选中的文件", fromMenu.entries.map(\.path) == ["季度报告.txt"])
+
+    }
+
+    @MainActor
     private static func testArchiveMacMetadata(_ sandbox: URL) throws {
         print("\n[压缩时过滤 macOS 杂项并保留其他隐藏文件]")
         let fm = FileManager.default
@@ -5049,6 +5687,14 @@ enum NativeTestSuite {
         try fm.createDirectory(at: selectedOut, withIntermediateDirectories: true)
         let selectedContents = try ArchiveService.previewContents(archive)
         defer { selectedContents.close() }
+        let picks = ["源目录/a.txt", "源目录/带 空格.txt"]
+        check("普通 ZIP 文件多选使用按需提取", Set(ArchiveService.directZipSelection(picks, in: selectedContents)?.map(\.path) ?? []) == Set(picks))
+        check("提取目录保留完整还原流程", ArchiveService.directZipSelection(["源目录"], in: selectedContents) == nil)
+        let directOut = base.appendingPathComponent("按需")
+        try fm.createDirectory(at: directOut, withIntermediateDirectories: true)
+        let direct = try ArchiveService.extractSelected(picks, from: selectedContents, to: directOut, password: nil, cancellation: ScanCancellation())
+        check("按需提取保留中文和空格文件字节", Set(direct.map(\.lastPathComponent)) == ["a.txt", "带 空格.txt"] &&
+              (try? String(contentsOf: directOut.appendingPathComponent("带 空格.txt"), encoding: .utf8)) == "内容 B")
         let selectedResult = try ArchiveService.extractSelected(["源目录/a.txt", "源目录/子目录"], from: selectedContents,
                                                                  to: selectedOut, password: nil, cancellation: ScanCancellation())
         check("仅提取选中的文件和目录", selectedResult.count == 2 &&
@@ -5326,6 +5972,10 @@ enum NativeTestSuite {
         check("中文多层目录保留原始成员身份", index.rows(in: "资料/图片").first?.member == members[0])
         check("空目录可进入且无项目", index.rows(in: "空目录").isEmpty)
         check("搜索跨目录并显示完整路径", index.rows(in: "空目录", matching: "猫").map(\.path) == ["资料/图片/猫.png"])
+        check("按类型跨目录浏览可叠加路径筛选", index.count(for: .image) == 1 &&
+              index.rows(in: "空目录", matching: "资料", category: .image).map(\.member) == [members[0]] &&
+              index.rows(matching: "readme", category: .document).count == 1 &&
+              index.rows(matching: "readme", category: .image).isEmpty)
         check("搜索支持目录路径", index.rows(matching: "图片").count == 2)
         check("空白搜索恢复当前目录", index.rows(in: "资料", matching: "  ").map(\.id) == children.map(\.id))
         check("重复成员仍有不同浏览标识", Set(children.map(\.id)).count == children.count)
@@ -6641,5 +7291,217 @@ private final class MTPMonitorFixture: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return latest
+    }
+}
+
+extension NativeTestSuite {
+    @MainActor
+    private static func testDeliveryWorkflows(_ sandbox: URL) throws {
+        let fm = FileManager.default
+        let base = sandbox.appendingPathComponent("delivery-tests", isDirectory: true)
+        let a = base.appendingPathComponent("A", isDirectory: true), b = base.appendingPathComponent("B", isDirectory: true)
+        func folder(_ url: URL) throws { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        func put(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: url, options: .atomic) }
+        try folder(a); try folder(b)
+        let left = try requireProcessingValue(WorkflowDirectory(a)), right = try requireProcessingValue(WorkflowDirectory(b))
+        func scan(_ hidden: Bool = false) throws -> FolderComparison {
+            try FolderComparison.scan(left: left, right: right, showHidden: hidden, token: ScanCancellation())
+        }
+        for index in 0..<20 {
+            let parent = a.appendingPathComponent("d\(index)")
+            try folder(parent)
+            try put("file \(index)", parent.appendingPathComponent("photo.txt"))
+        }
+        try folder(a.appendingPathComponent("empty"))
+        try folder(a.appendingPathComponent("conflict"))
+        try put("keep", b.appendingPathComponent("conflict"))
+        try put("left", a.appendingPathComponent("same"))
+        try put("rght", b.appendingPathComponent("same"))
+        let fixed = Date(timeIntervalSince1970: 1_700_000_000)
+        for root in [a,b] { try fm.setAttributes([.modificationDate: fixed], ofItemAtPath: root.appendingPathComponent("same").path) }
+        try put("hidden", a.appendingPathComponent(".secret"))
+        try fm.createSymbolicLink(at: a.appendingPathComponent("loop"), withDestinationURL: a)
+        try folder(a.appendingPathComponent("Example.app/Contents"))
+        try put("other", b.appendingPathComponent("reverse"))
+        let first = try scan()
+        func row(_ path: String) throws -> ComparisonRow { try requireProcessingValue(first.rows.first { $0.path == path }) }
+        check("比较按相对路径识别 20 个文件，不跟随链接或包", try first.rows.filter { $0.path.hasSuffix("/photo.txt") }.count == 20 &&
+              (try row("loop")).status == .unavailable && (try row("Example.app")).status == .unavailable)
+        check("比较标记类型冲突且遵守隐藏项开关", try row("conflict").status == .typeConflict &&
+              !first.rows.contains { $0.path == ".secret" } && (try scan(true)).rows.contains { $0.path == ".secret" })
+        let same = try row("same")
+        check("快速比较与逐字节比较可区分同时间同大小文件", try same.status == .metadataEqual && first.verify(same, token: ScanCancellation()) == .contentDifferent)
+        let token = ScanCancellation(); token.cancel()
+        do { _ = try FolderComparison.scan(left: left, right: right, showHidden: false, token: token); check("比较可取消", false) }
+        catch is CancellationError { check("比较可取消", true) }
+        let ids = Set(first.rows.filter { $0.canCopy(reverse: false) }.map(\.id))
+        let plan = try requireProcessingValue(ComparisonCopy(comparison: first, selected: ids, reverse: false))
+        check("非空目录按所选文件建层级，空目录可独立选中", plan.items.count == 21 && plan.bytes > 0)
+        try folder(b.appendingPathComponent("d1"))
+        try put("already here", b.appendingPathComponent("d1/photo.txt"))
+        try put("replacement", a.appendingPathComponent("d2/photo.txt"))
+        let result = plan.run(token: ScanCancellation()) { _ in }
+        check("补拷不覆盖预览后的目标并识别被替换的源", result.completed.count == 19 && result.conflicts.count == 1 && result.failures.count == 1 && result.retryURLs.count == 2)
+        let protected = try String(contentsOf: b.appendingPathComponent("d1/photo.txt"), encoding: .utf8)
+        check("冲突保留目标原件并且没有偷偷创建副本", try protected == "already here" && (try fm.contentsOfDirectory(atPath: b.appendingPathComponent("d1").path)).count == 1)
+        let copied = try String(contentsOf: b.appendingPathComponent("d3/photo.txt"), encoding: .utf8)
+        check("同名文件保留目录层级及原内容", copied == "file 3" && fm.fileExists(atPath: b.appendingPathComponent("empty").path))
+        let refreshed = try scan()
+        let outstanding = try requireProcessingValue(ComparisonCopy(comparison: refreshed, selected: ids, reverse: false))
+        check("重新比较只补上剩余的一项", outstanding.items.count == 1 && outstanding.run(token: ScanCancellation(), progress: { _ in }).completed.count == 1)
+        check("补拷可重复执行，再次比较无待补项", try ComparisonCopy(comparison: scan(), selected: ids, reverse: false) == nil)
+        let reversed = try requireProcessingValue(ComparisonCopy(comparison: first, selected: ["reverse"], reverse: true))
+        check("反向补拷", reversed.run(token: ScanCancellation(), progress: { _ in }).completed.count == 1)
+        try folder(b.appendingPathComponent("shared")); try folder(a.appendingPathComponent("shared"))
+        try put("new", a.appendingPathComponent("shared/new.txt"))
+        let reroute = try requireProcessingValue(ComparisonCopy(comparison: scan(), selected: ["shared/new.txt"], reverse: false))
+        let elsewhere = base.appendingPathComponent("elsewhere")
+        try fm.moveItem(at: b.appendingPathComponent("shared"), to: elsewhere)
+        try fm.createSymbolicLink(at: b.appendingPathComponent("shared"), withDestinationURL: elsewhere)
+        check("预览后的父目录改为链接无法重定向写入", reroute.run(token: ScanCancellation(), progress: { _ in }).completed.isEmpty &&
+              !fm.fileExists(atPath: elsewhere.appendingPathComponent("new.txt").path))
+        let blocked = b.appendingPathComponent("unreadable")
+        try folder(blocked); try folder(a.appendingPathComponent("unreadable"))
+        try put("private", a.appendingPathComponent("unreadable/private.txt"))
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: blocked.path)
+        do {
+            defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blocked.path) }
+            let denied = try scan()
+            check("不能读取的一侧不产生可补拷的子项", denied.rows.contains { $0.path == "unreadable" && $0.status == .unavailable } &&
+                  !denied.rows.contains { $0.path == "unreadable/private.txt" })
+        }
+        try put("writer wins", a.appendingPathComponent("late.txt"))
+        let late = try requireProcessingValue(ComparisonCopy(comparison: scan(), selected: ["late.txt"], reverse: false))
+        var wrote = false
+        let lateResult = late.run(token: ScanCancellation()) { p in
+            if p.completedBytes > 0 && p.completed == 0 && !wrote {
+                wrote = true
+                try? put("outside", b.appendingPathComponent("late.txt"))
+            }
+        }
+        check("临时文件写完后发生竞争也不能覆盖", try wrote && lateResult.conflicts.count == 1 &&
+              String(contentsOf: b.appendingPathComponent("late.txt"), encoding: .utf8) == "outside")
+        try put("interrupt", a.appendingPathComponent("interrupt.txt"))
+        let interrupt = try requireProcessingValue(ComparisonCopy(comparison: scan(), selected: ["interrupt.txt"], reverse: false))
+        let stop = ScanCancellation()
+        let partial = interrupt.run(token: stop) { p in if p.completed == 0 && p.completedBytes > 0 { stop.cancel() } }
+        let after = try fm.contentsOfDirectory(atPath: b.path)
+        check("传输中取消清除临时文件并保留未完成项", partial.cancelled && partial.retryURLs.count == 1 &&
+              !after.contains("interrupt.txt") && !after.contains { $0.hasPrefix(".LeafFiles-copy-") })
+        let overlapping = FolderComparison(left: left, right: try requireProcessingValue(WorkflowDirectory(a.appendingPathComponent("empty"))), rows: first.rows)
+        check("包含关系与同目录只读", !overlapping.distinctTrees && ComparisonCopy(comparison: overlapping, selected: ids, reverse: false) == nil &&
+              !FolderComparison(left: right, right: right, rows: []).distinctTrees)
+
+        let key = "LeafFiles.Tests.Workflows." + UUID().uuidString
+        let defaults = try requireProcessingValue(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let store = SavedWorkflows(defaults: defaults)
+        var pair = SavedPanePair(name: "交付", first: left, second: right, stacked: true, focusSecond: true)
+        store.save(pair)
+        pair.name = "归档"; store.save(pair)
+        let preset = SavedSearch(name: "图片文字", directory: left, request: FileSearchRequest(root: a, query: "单号",
+                criteria: FileSearchCriteria(extensions: ["png"]), recursive: false, showHidden: true, includeText: true, includeImageText: true))
+        store.save(preset)
+        let restored = SavedWorkflows(defaults: defaults)
+        let manager = TabManager(engine: FSEngine(), startDirectory: base)
+        let original = manager.activeTab
+        original.isPinned = true
+        let opened = try requireProcessingValue(manager.openWorkspace(try requireProcessingValue(restored.pairs.first)))
+        check("工作区重启后恢复两端、方向和焦点，保留固定页签", restored.pairs.count == 1 && restored.pairs.first?.name == "归档" &&
+              restored.pairs.first?.stacked == true && opened.1.id == manager.activeID && manager.tabs.contains { $0.id == original.id && $0.isPinned })
+        let reopened = try requireProcessingValue(manager.openWorkspace(pair))
+        check("再次打开同一工作区复用两个标签", reopened.0.id == opened.0.id && reopened.1.id == opened.1.id && manager.count == 3)
+        check("保存搜索完整还原范围、文字识别与筛选选项", restored.searches.first?.request == preset.request)
+        let search = FileSearchModel()
+        let req = FileSearchRequest(root: a, query: "live-match")
+        func wait(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(15)
+            while !done() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        try put("one", a.appendingPathComponent("live-match"))
+        search.search(req); wait { !search.isSearching }
+        let found = search.report.items.count
+        try fm.removeItem(at: a.appendingPathComponent("live-match"))
+        search.search(req); wait { !search.isSearching }
+        check("重跑搜索可看到新增或移走的实际文件", found == 1 && search.report.items.isEmpty)
+        restored.remove(preset.id)
+        check("移除搜索只删除对应记录", SavedWorkflows(defaults: defaults).searches.isEmpty && restored.pairs.count == 1)
+
+        let center = LocalTransferCenter()
+        let output = base.appendingPathComponent("queue")
+        try folder(output)
+        let inputs = Array(0..<2).map { a.appendingPathComponent("d\($0)/photo.txt") }
+        let missing = base.appendingPathComponent("retry.txt")
+        let job = center.submit(.files(LocalFileTransfer(urls: [inputs[0], missing], destination: output, mode: .copy)))
+        let second = center.submit(.files(LocalFileTransfer(urls: [inputs[1]], destination: output, mode: .copy)))
+        let cancelled = center.submit(.files(LocalFileTransfer(urls: [inputs[0]], destination: output, mode: .copy)))
+        center.cancel(cancelled)
+        check("多笔任务按提交顺序运行，排队时可以取消", job.started && !second.started && cancelled.outcome?.cancelled == true)
+        wait { !center.busy }
+        check("传输结果属于任务并保留部分成功", job.outcome?.retryURLs.count == 1 && job.outcome?.completed.count == 1 && second.outcome?.completed.count == 1)
+        try put("ready", missing)
+        let retry = try requireProcessingValue(center.retry(job))
+        check("重试只提交未完成项且同一结果不能重复重试", retry.work.urls == [missing] && center.retry(job) == nil)
+        wait { !center.busy }
+        check("队列中的普通复制保留原有重名规则", try retry.outcome?.completed.count == 1 && (try fm.contentsOfDirectory(atPath: output.path)).count == 3)
+        var browser: BrowserModel? = BrowserModel(engine: FSEngine(), startDirectory: nil)
+        browser?.copyFiles([inputs[0]], to: output)
+        let owned = try requireProcessingValue(LocalTransferCenter.shared.jobs.last)
+        browser = nil
+        wait { owned.outcome != nil }
+        check("关闭发起标签后传输仍结束并可定位结果", owned.outcome?.completed.count == 1 && owned.outcome?.cancelled == false)
+        try fm.moveItem(at: b, to: base.appendingPathComponent("gone"))
+        try folder(b)
+        check("同路径替换的目录提示重新关联", !right.available && manager.openWorkspace(pair) == nil)
+    }
+}
+
+
+extension NativeTestSuite {
+    @MainActor
+    private static func benchmarkFolderComparison(_ sandbox: URL) throws {
+        let fm = FileManager.default
+        let left = sandbox.appendingPathComponent("bench-left"), right = sandbox.appendingPathComponent("bench-right")
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        for group in 0..<100 {
+            let a = left.appendingPathComponent("group-\(group)"), b = right.appendingPathComponent("group-\(group)")
+            for dir in [a,b] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+            for index in 0..<100 {
+                let bytes = Data("LeafFiles \(group)-\(index)".utf8)
+                for dir in index.isMultiple(of: 2) ? [a,b] : [a] {
+                    let url = dir.appendingPathComponent("entry-\(index).txt")
+                    try bytes.write(to: url)
+                    try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+                }
+            }
+        }
+        let a = try requireProcessingValue(WorkflowDirectory(left)), b = try requireProcessingValue(WorkflowDirectory(right))
+        func now() -> Double { ProcessInfo.processInfo.systemUptime }
+        let start = now()
+        var first: Double?
+        let scan = try FolderComparison.scan(left: a, right: b, showHidden: false, token: ScanCancellation()) { batch in
+            if first == nil && batch.contains(where: { $0.status == .leftOnly }) { first = now() }
+        }
+        let end = now(), verifyToken = ScanCancellation()
+        var verified = 0
+        for row in scan.rows where row.canVerify {
+            if try scan.verify(row, token: verifyToken) == .contentEqual { verified += 1 }
+        }
+        let endVerify = now()
+        let cancel = ScanCancellation()
+        var cancelledAt = 0.0
+        do {
+            _ = try FolderComparison.scan(left: a, right: b, showHidden: false, token: cancel) { _ in
+                cancelledAt = now()
+                cancel.cancel()
+            }
+        } catch is CancellationError {}
+        let cancellationMs = (now() - cancelledAt) * 1000
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        print(String(format: "Folder benchmark: rows=%d verified=%d firstDifferencesMs=%.1f scanMs=%.1f verifyMs=%.1f cancelMs=%.1f processPeakMiB=%.1f",
+                     scan.rows.count, verified, ((first ?? end) - start) * 1000, (end - start) * 1000, (endVerify - end) * 1000,
+                     cancellationMs, Double(usage.ru_maxrss) / 1048576))
+        check("一万个普通文件均有结果，五千对通过内容核对", scan.rows.count == 10_100 && verified == 5000 && first != nil && cancelledAt > 0)
     }
 }

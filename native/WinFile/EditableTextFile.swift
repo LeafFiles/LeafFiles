@@ -40,7 +40,10 @@ struct EditableTextFile {
 
     /// The search scanner keeps only a small excerpt around the first match.
     static func matchingExcerpt(in url: URL, query: String) throws -> String? {
-        let text = try decode(read(url)).text
+        matchingExcerpt(in: try decode(read(url)).text, query: query)
+    }
+
+    static func matchingExcerpt(in text: String, query: String) -> String? {
         guard let match = text.range(of: query, options: .caseInsensitive, locale: .current) else { return nil }
         let start = text.index(match.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
         let end = text.index(match.lowerBound, offsetBy: 80, limitedBy: text.endIndex) ?? text.endIndex

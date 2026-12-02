@@ -109,7 +109,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ExternalFileRequests.shared.receive(urls, intent: .open)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Diagnostic runs create and dismiss their own windows before reporting results.
+        !CommandLine.arguments.contains { $0 == "--run-tests" || $0.hasPrefix("--selftest-") }
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let center = LocalTransferCenter.shared
+            guard center.busy else { return .terminateNow }
+            let alert = NSAlert()
+            alert.messageText = L("transfer.quitTitle", "尚有本地文件传输任务")
+            alert.addButton(withTitle: L("transfer.keep", "继续使用"))
+            alert.addButton(withTitle: L("transfer.waitQuit", "传输结束后退出"))
+            alert.addButton(withTitle: L("transfer.stopQuit", "取消任务后退出"))
+            let choice = alert.runModal()
+            guard choice != .alertFirstButtonReturn else { return .terminateCancel }
+            guard center.busy else { return .terminateNow }
+            center.whenIdle = { sender.reply(toApplicationShouldTerminate: true) }
+            if choice == .alertThirdButtonReturn { for job in center.jobs { center.cancel(job) } }
+            return .terminateLater
+        }
+    }
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             (BrowserWindowCommands.shared.manager ?? WindowBridge.shared.tabManager)?.persistNow()
@@ -234,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NativeMenuLocalization.shared.start()
         NSUpdateDynamicServices()
         if !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+            GlobalFileSearch.shared.start()
             FileShelfPanel.shared.start()
             AppIconPreferences.shared.apply()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
@@ -435,6 +456,12 @@ struct WinFileCommands: Commands {
             )) {
                 ForEach(ViewLayout.allCases, id: \.self) { layout in Text(layout.title).tag(layout) }
             }
+            if let model, model.canRememberFolderDisplay {
+                Button(model.folderDisplayActionTitle) { model.toggleFolderDisplay() }
+                Button(L("docBrowser.open", "浏览文档…")) {
+                    NotificationCenter.default.post(name: .winFileBrowseDocuments, object: windowCommands.manager)
+                }
+            }
         }
 
         CommandGroup(after: .textEditing) {
@@ -505,6 +532,7 @@ struct WinFileCommands: Commands {
 }
 
 extension Notification.Name {
+    static let winFileBrowseDocuments = Notification.Name("LeafFiles.browseDocuments")
     static let winFileSearch = Notification.Name("WinFileSearch")
     static let winFileEditPath = Notification.Name("WinFileEditPath")
     static let winFileOpenFolder = Notification.Name("WinFileOpenFolder")

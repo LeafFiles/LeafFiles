@@ -92,7 +92,8 @@ struct MainView: View {
             HStack(spacing: 0) {
                 if showSidebar {
                     SidebarView(engine: engine, model: model, isShowingSettings: tabManager.isShowingSettings,
-                                openSettings: { tabManager.isShowingSettings = true })
+                                openSettings: { tabManager.isShowingSettings = true },
+                                openPair: openWorkspace, showDialog: { dialog = $0 })
                         .frame(width: widths.sidebar)
                     PaneResizeHandle(preferredWidth: $sidebarWidth, actualWidth: widths.sidebar, range: 160...360,
                                      expandsToRight: true, title: L("layout.sidebarWidth", "侧边栏宽度"), defaultWidth: 216,
@@ -157,7 +158,7 @@ struct MainView: View {
 
     var body: some View {
         MainView.outerBodyEvaluations += 1
-        return lifecycleContent
+        return dialogContent
     }
 
     /// 窗口装饰（工具栏、标题、焦点值）
@@ -208,7 +209,7 @@ struct MainView: View {
     }
 
     /// 生命周期与通知（单独修饰器，避免主表达式过长导致编译超时）
-    private var lifecycleContent: some View {
+    private var startupContent: some View {
         decoratedContent
         .onAppear {
             let open = openWindow
@@ -243,6 +244,10 @@ struct MainView: View {
                 current.navigate(to: .home)   // 与 Windows 一致：启动进入主页
             }
         }
+    }
+
+    private var lifecycleContent: some View {
+        startupContent
         .onReceive(operationHistory.$errorMessage.compactMap { $0 }) { error in
             model.errorMessage = error
         }
@@ -258,6 +263,14 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .winFileEditPath)) { notification in
             guard (notification.object as? TabManager) === tabManager else { return }
             beginEditingPath()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .winFileBrowseDocuments)) { note in
+            guard (note.object as? TabManager) === tabManager, model.canRememberFolderDisplay, dialog == nil else { return }
+            dialog = .documentBrowser
+        }
+        .onReceive(NotificationCenter.default.publisher(for: GlobalFileSearch.requested)) { note in
+            guard (note.object as? TabManager) === tabManager, dialog == nil else { return }
+            dialog = .globalSearch
         }
         .onReceive(NotificationCenter.default.publisher(for: .winFileSearch)) { notification in
             guard let manager = notification.object as? TabManager, manager === tabManager else { return }
@@ -286,7 +299,11 @@ struct MainView: View {
             closeCurrentTab()
         }
 
-        .sheet(item: $dialog) { kind in
+    }
+
+    private var dialogContent: some View {
+        lifecycleContent
+        .sheet(item: $dialog, onDismiss: { GlobalFileSearch.shared.didDismiss(in: tabManager) }) { kind in
             switch kind {
             case .batchRename(let items):
                 BatchRenameSheet(model: model, items: items)
@@ -298,6 +315,24 @@ struct MainView: View {
                         }
                     }
                 })
+            case .namePair(let pair):
+                TextInputSheet(titleKey: "workspace.save", defaultText: pair.name, commitTitle: L("workflow.save", "保存")) { name in
+                    var updated = pair
+                    updated.name = name
+                    SavedWorkflows.shared.save(updated)
+                }
+            case .repairPair(let pair):
+                WorkspaceRepairSheet(pair: pair, openPair: openWorkspace)
+            case .compare(let first, let second):
+                ComparisonSheet(left: first, right: second)
+            case .savedSearch(let search):
+                AdvancedSearchSheet(model: model, preset: search)
+            case .transfers:
+                TransferCenterSheet()
+            case .globalSearch:
+                AdvancedSearchSheet(model: model, initialQuery: "", globallyInvoked: true)
+            case .documentBrowser:
+                if let folder = model.currentDirectory { DocumentBrowser(root: folder, model: model) }
             case .advancedSearch:
                 AdvancedSearchSheet(model: model)
             case .duplicates:
@@ -409,6 +444,13 @@ struct MainView: View {
                         tabChip(left, grouped: true)
                         Rectangle().fill(InterfaceStyle.border.opacity(0.7)).frame(width: 1, height: 15)
                         tabChip(right, grouped: true)
+                        Menu {
+                            Button(L("workspace.save", "保存双栏工作区")) { splitAction(left, right, compare: false) }
+                            Button(L("compare.title", "比较两栏")) { splitAction(left, right, compare: true) }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                            .menuStyle(.borderlessButton).fixedSize()
+                            .help(L("workspace.actions", "双栏操作"))
+                            .accessibilityIdentifier("tabs.split.actions")
                         Button { splitAxis = splitAxis.other } label: {
                             Image(systemName: splitAxis.other.symbol).frame(width: 22, height: 24)
                         }.buttonStyle(.plain)
@@ -606,6 +648,15 @@ struct MainView: View {
                                 Label(layout.title, systemImage: layout.symbol).tag(layout)
                             }
                         }
+                        if model.canRememberFolderDisplay {
+                            Divider()
+                            Button(model.folderDisplayActionTitle) { model.toggleFolderDisplay() }
+                            if model.layout == .cards {
+                                Toggle(L("folderDisplay.covers", "用照片作为子文件夹封面"),
+                                       isOn: Binding(get: { model.showsFolderCovers }, set: { _ in model.toggleFolderCovers() }))
+                            }
+                            Button(L("docBrowser.open", "浏览文档…")) { dialog = .documentBrowser }
+                        }
                     } label: {
                         Image(systemName: model.layout.symbol).frame(width: 24, height: 24)
                     }
@@ -704,6 +755,30 @@ struct MainView: View {
         tabManager.setAdditionalVisibleTabs(isSplitDisplayed ? Set([splitLeftID, splitRightID].compactMap { $0 }) : [])
     }
 
+    private func splitAction(_ left: WinFileTab, _ right: WinFileTab, compare: Bool) {
+        guard case .folder(let a) = left.model.selection, case .folder(let b) = right.model.selection,
+              let first = WorkflowDirectory(a), let second = WorkflowDirectory(b),
+              FolderComparison.local(a), FolderComparison.local(b) else {
+            model.errorMessage = L("workspace.needFolders", "请在两栏中打开本地磁盘或直连外置盘上的目录。")
+            return
+        }
+        if compare { dialog = .compare(first, second) }
+        else {
+            dialog = .namePair(SavedPanePair(name: a.lastPathComponent + " ↔ " + b.lastPathComponent,
+                                             first: first, second: second, stacked: splitAxis == .stacked,
+                                             focusSecond: tabManager.activeID == right.id))
+        }
+    }
+
+    private func openWorkspace(_ pair: SavedPanePair) {
+        let restored = tabManager.openWorkspace(pair)
+        guard let (left, right) = restored else { dialog = .repairPair(pair); return }
+        splitAxis = pair.stacked ? .stacked : .sideBySide
+        splitLeftID = left.id
+        splitRightID = right.id
+        updateVisibleSplitTabs()
+    }
+
     private func toggleSplit() {
         if splitRightID != nil {
             splitLeftID = nil; splitRightID = nil
@@ -758,6 +833,9 @@ struct MainView: View {
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            Button { dialog = .transfers } label: {
+                Label(L("transfer.center", "传输中心"), systemImage: "arrow.up.arrow.down.circle")
+            }.help(L("transfer.center", "传输中心")).accessibilityIdentifier("transfer.center")
             Button { dialog = .advancedSearch } label: {
                 Label(L("search.windowTitle", "搜索文件"), systemImage: "magnifyingglass")
             }
@@ -812,6 +890,10 @@ struct MainView: View {
 enum DialogKind: Identifiable {
     case batchRename([FileItem])
     case advancedSearch
+    case namePair(SavedPanePair), repairPair(SavedPanePair), compare(WorkflowDirectory, WorkflowDirectory)
+    case savedSearch(SavedSearch), transfers
+    case documentBrowser
+    case globalSearch
     case openFolder
     case duplicates
     case rename(FileItem)
@@ -827,6 +909,13 @@ enum DialogKind: Identifiable {
         case .batchRename: return "batchRename"
         case .openFolder: return "openFolder"
         case .advancedSearch: return "advancedSearch"
+        case .namePair(let pair): return "namePair-" + pair.id.uuidString
+        case .repairPair(let pair): return "repairPair-" + pair.id.uuidString
+        case .compare: return "compare"
+        case .savedSearch(let preset): return "search-" + preset.id.uuidString
+        case .transfers: return "transfers"
+        case .globalSearch: return "globalSearch"
+        case .documentBrowser: return "documentBrowser"
         case .duplicates: return "duplicates"
         case .rename(let item): return "rename-\(item.id)"
         case .newFolder: return "newFolder"

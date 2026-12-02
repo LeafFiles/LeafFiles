@@ -78,19 +78,22 @@ final class BrowserModel: ObservableObject {
     weak var tabManager: TabManager?
 
     // 导航
-    @Published var selection: SidebarSelection?
+    @Published var selection: SidebarSelection? {
+        didSet { if oldValue != selection { updateDirectoryDisplay() } }
+    }
     @Published private(set) var currentDirectory: URL?
     @Published private(set) var items: [FileItem] = []
     @Published private var fileSelectedIDs: Set<String> = []
     var selectedIDs: Set<String> {
         get {
             if let store = activeStorageCleanup { return store.selection }
-            return isWeChatCleanupView ? weChatCleanup.selection : fileSelectedIDs
+            if isQQReceivedFilesView { return [] }
+            return isWeChatAttachmentsView ? weChatCleanup.selection : fileSelectedIDs
         }
         set {
             if let store = activeStorageCleanup { store.selection = newValue }
-            else if isWeChatCleanupView { weChatCleanup.selection = newValue }
-            else { fileSelectedIDs = newValue }
+            else if isWeChatAttachmentsView { weChatCleanup.selection = newValue }
+            else if !isQQReceivedFilesView { fileSelectedIDs = newValue }
         }
     }
     @Published private(set) var isSearching = false
@@ -157,21 +160,29 @@ final class BrowserModel: ObservableObject {
     private var deletionCancellation: ScanCancellation?
     private var deletionID = UUID()
     @Published var lastTransferOutcome: FileTransferOutcome?
-    private var fileTransferCancellation: ScanCancellation?
-    private var fileTransferID = UUID()
+    private var fileTransferJob: TransferJob?
     private var directoryWatcher: DirectoryWatcher?
     private var watchedDirectory: URL?
     private var watchesChanges = false
     private var directoryRefreshTask: Task<Void, Never>?
     private var filesChangedSubscription: AnyCancellable?
 
+    private static let folderDisplaysKey = "FolderDisplays.v1"
+    private static let displayChanged = Notification.Name("LeafFiles.folderDisplayChanged")
+    private var displaySubscription: AnyCancellable?
+    var documentTreeRoot: URL?
+    var expandedDocumentFolders: Set<URL> = []
+    var selectedDocument: URL?
+    private var displayPath: String?
+    private(set) var underlyingDisplay: FolderDisplay?
+
     // 视图选项
-    @Published var layoutRaw: String = UserDefaults.standard.string(forKey: "ViewLayout") ?? ViewLayout.details.rawValue { didSet { UserDefaults.standard.set(layoutRaw, forKey: "ViewLayout") } }
+    @Published var layoutRaw: String = UserDefaults.standard.string(forKey: "ViewLayout") ?? ViewLayout.details.rawValue
     @Published var showHidden: Bool = UserDefaults.standard.bool(forKey: "ShowHiddenFiles") { didSet { UserDefaults.standard.set(showHidden, forKey: "ShowHiddenFiles") } }
-    @Published private var sortFieldRaw: String = UserDefaults.standard.string(forKey: "SortField") ?? SortField.name.rawValue { didSet { UserDefaults.standard.set(sortFieldRaw, forKey: "SortField") } }
+    @Published private var sortFieldRaw: String = UserDefaults.standard.string(forKey: "SortField") ?? SortField.name.rawValue
     static let foldersFirstKey = "SortFoldersFirst"
     @Published var foldersFirst = (UserDefaults.standard.object(forKey: BrowserModel.foldersFirstKey) as? Bool) ?? true
-    @Published private var sortAscending: Bool = (UserDefaults.standard.object(forKey: "SortAscending") as? Bool) ?? true { didSet { UserDefaults.standard.set(sortAscending, forKey: "SortAscending") } }
+    @Published private var sortAscending: Bool = (UserDefaults.standard.object(forKey: "SortAscending") as? Bool) ?? true
 
     // 剪贴板
     let clipboardStore: FileClipboard
@@ -188,7 +199,7 @@ final class BrowserModel: ObservableObject {
     var canMutateFiles: Bool {
         !isBusy && directoryReadError == nil && !FileOperationHistory.shared.isBusy && fileTransferProgress == nil && archiveProgress == nil && transferProgress == nil && deletionProgress == nil
             && (!isWeChatAttachmentsView || (!weChatCleanup.isScanning && !weChatCleanup.isCleaning))
-            && (activeStorageCleanup?.busy != true)
+            && (activeStorageCleanup?.busy != true) && !isQQReceivedFilesView
     }
     var deleteActionTitle: String { isAndroidPath ? L("android.deletePermanent", "永久删除…") : L("action.moveToTrash", "移到废纸篓") }
     var confirmAndroidDeletion: (([AndroidEntry]) -> Bool)?
@@ -285,9 +296,15 @@ final class BrowserModel: ObservableObject {
         languageSubscription = Localization.shared.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshLocalizedContent() }
+        displaySubscription = NotificationCenter.default.publisher(for: Self.displayChanged).sink { [weak self] note in
+            guard let self, let path = note.object as? String, path == self.displayPath else { return }
+            self.updateDirectoryDisplay()
+            self.applySort()
+        }
         if let start = startDirectory {
             currentDirectory = start
             selection = .folder(start)
+            updateDirectoryDisplay()
             reload()
         }
     }
@@ -300,7 +317,6 @@ final class BrowserModel: ObservableObject {
         archiveCancellation?.cancel()
         searchCancellation?.cancel()
         categoryCancellation?.cancel()
-        fileTransferCancellation?.cancel()
         deletionCancellation?.cancel()
         pathTask?.cancel()
         directoryRefreshTask?.cancel()
@@ -383,14 +399,16 @@ final class BrowserModel: ObservableObject {
         return true
     }
     var isWeChatAttachmentsView: Bool { isWeChatCleanupView && softwareCleanup.selectedSoftwareID == "wechat" }
+    var isQQReceivedFilesView: Bool { isWeChatCleanupView && softwareCleanup.showsQQReceivedFiles }
     var activeStorageCleanup: StorageCleanupModel? {
-        isStorageCleanupView ? storageCleanup : (isWeChatCleanupView && !isWeChatAttachmentsView ? softwareCleanup : nil)
+        isStorageCleanupView ? storageCleanup : (isWeChatCleanupView && !isWeChatAttachmentsView && !isQQReceivedFilesView ? softwareCleanup : nil)
     }
     func selectCleanupSoftware(_ id: String) {
         guard !weChatCleanup.isCleaning, !softwareCleanup.isCleaning else { return }
-        guard id != softwareCleanup.selectedSoftwareID else { return }
+        guard id != softwareCleanup.selectedSoftwareID || softwareCleanup.isRestoringSoftware else { return }
         guard softwareCleanup.selectSoftware(id) else { return }
         weChatCleanup.cancelScan(); weChatCleanup.discardPendingTrash()
+        softwareCleanup.prepareSelectedSoftware()
     }
 
     /// 是否处于「安卓设备」视图
@@ -453,7 +471,8 @@ final class BrowserModel: ObservableObject {
 
     var selectedItems: [FileItem] {
         if let store = activeStorageCleanup { return store.selectedFiles.compactMap { FileItem(url: $0.url, resourceKeys: FileSystemService.resourceKeys, showHidden: true) } }
-        if isWeChatCleanupView { return weChatCleanup.selectedFiles.map { FileItem(weChatFile: $0) } }
+        if isWeChatAttachmentsView { return weChatCleanup.selectedFiles.map { FileItem(weChatFile: $0) } }
+        if isQQReceivedFilesView { return [] }
         return displayedItems.filter { selectedIDs.contains($0.id) }
     }
 
@@ -514,6 +533,7 @@ final class BrowserModel: ObservableObject {
 
     func navigate(to target: SidebarSelection, recordHistory: Bool = true) {
         isSuspended = false
+        if target != .weChatCleanup { softwareBacking?.leaveSoftwarePage() }
         if recordHistory, let current = selection, current != target {
             backStack.append(current)
             forwardStack.removeAll()
@@ -546,7 +566,10 @@ final class BrowserModel: ObservableObject {
             loadApplications()
         case .appData:
             loadAppData()
-        case .weChatCleanup, .storageCleanup:
+        case .weChatCleanup:
+            loadUtilityPage()
+            softwareCleanup.prepareSoftwarePage()
+        case .storageCleanup:
             loadUtilityPage()
         case .fileShelf:
             loadUtilityPage()
@@ -606,8 +629,12 @@ final class BrowserModel: ObservableObject {
 
     func reload() {
         if isFileShelfView { FileShelfStore.shared.refresh(); return }
-        if let store = activeStorageCleanup { store.scan(); return }
-        if isWeChatCleanupView { weChatCleanup.scan(); return }
+        if let store = activeStorageCleanup {
+            if store.softwareMode { store.refreshSelectedSoftware() } else { store.scan() }
+            return
+        }
+        if isQQReceivedFilesView { softwareCleanup.refreshSelectedSoftware(); return }
+        if isWeChatAttachmentsView { weChatCleanup.scan(); return }
         if let category = categoryFilter { loadCategory(category, expanding: true); return }
         if isSearching { search(searchQuery, expanding: true); return }
         if isHomeView { loadHome(); return }
@@ -1129,24 +1156,31 @@ final class BrowserModel: ObservableObject {
         archivePreviewRequest = ArchivePreviewRequest(archive: url, destination: currentDirectory ?? url.deletingLastPathComponent())
     }
 
-    var canCompress: Bool { canMutateFiles && !selectedItems.isEmpty && !isAndroidPath && (currentDirectory != nil || isWeChatCleanupView) }
+    var canCompress: Bool { canCompress(selectedItems) }
+
+    func canCompress(_ items: [FileItem]) -> Bool {
+        canMutateFiles && !items.isEmpty && items.allSatisfy { $0.url.isFileURL } &&
+            !isAndroidPath && (currentDirectory != nil || isWeChatCleanupView)
+    }
 
     /// Aggregated cleanup results can span folders; ask where to save a combined archive.
-    private func archiveDestination() -> URL? {
+    private func archiveDestination(for items: [FileItem], checkWindowsNames: Bool) -> URL? {
         if let currentDirectory { return currentDirectory }
         guard isWeChatCleanupView else { return nil }
-        let parents = Set(selectedItems.map { $0.url.deletingLastPathComponent() })
+        let parents = Set(items.map { $0.url.deletingLastPathComponent() })
         if parents.count == 1 { return parents.first }
         folderPickerRequest = FolderPickerRequest(title: L("wechat.archiveDestination", "选择压缩文件的保存位置"), initialDirectory: parents.first) { [weak self] url in
-            self?.compressSelection(to: url)
+            self?.compressSelection(items, to: url, checkWindowsNames: checkWindowsNames)
         }
         return nil
     }
 
     /// 压缩选中项到当前目录
-    func compressSelection(to requestedDirectory: URL? = nil) {
-        guard canCompress, let directory = requestedDirectory ?? archiveDestination() else { return }
-        let urls = selectedItems.map(\.url)
+    func compressSelection(_ contextItems: [FileItem]? = nil, to requestedDirectory: URL? = nil, checkWindowsNames: Bool = false) {
+        let items = contextItems ?? selectedItems
+        guard canCompress(items),
+              let directory = requestedDirectory ?? archiveDestination(for: items, checkWindowsNames: checkWindowsNames) else { return }
+        let urls = items.map(\.url)
         let name = ArchiveService.defaultArchiveName(for: urls)
         let token = ScanCancellation()
         archiveCancellation = token; archiveID = UUID()
@@ -1157,12 +1191,12 @@ final class BrowserModel: ObservableObject {
             var cancelled = false
             do {
                 let target = try await Task.detached(priority: .userInitiated) {
-                    try ArchiveService.compress(urls, to: directory, name: name, cancellation: token) { fraction in
+                    try ArchiveService.compress(urls, to: directory, name: name, checkWindowsNames: checkWindowsNames, cancellation: token, onProgress: { fraction in
                         Task { @MainActor [weak self] in
                             guard let self, self.archiveID == operationID, self.archiveProgress != nil, !token.isCancelled else { return }
                             self.archiveProgress?.fraction = fraction
                         }
-                    }
+                    })
                 }.value
                 await MainActor.run { [weak self] in
                     guard let self, self.archiveID == operationID else { return }
@@ -1802,8 +1836,72 @@ final class BrowserModel: ObservableObject {
         reload()
     }
 
+    private var displaySnapshot: FolderDisplay {
+        FolderDisplay(layout: layoutRaw, sort: sortFieldRaw, ascending: sortAscending, foldersFirst: foldersFirst)
+    }
+
+    func restoreTabDisplay(_ display: FolderDisplay) {
+        layoutRaw = ViewLayout(rawValue: display.layout)?.rawValue ?? ViewLayout.details.rawValue
+        sortFieldRaw = SortField(rawValue: display.sort)?.rawValue ?? SortField.name.rawValue
+        sortAscending = display.ascending
+        foldersFirst = display.foldersFirst
+    }
+
+    private func updateDirectoryDisplay() {
+        if let previous = underlyingDisplay { restoreTabDisplay(previous) }
+        underlyingDisplay = nil
+        displayPath = nil
+        showsFolderCovers = false
+        guard case .folder(let url) = selection, url.isFileURL,
+              (try? url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true else { return }
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        displayPath = path
+        showsFolderCovers = UserDefaults.standard.stringArray(forKey: Self.coversKey)?.contains(path) == true
+        if let data = UserDefaults.standard.dictionary(forKey: Self.folderDisplaysKey)?[path] as? Data,
+           let saved = try? JSONDecoder().decode(FolderDisplay.self, from: data) {
+            underlyingDisplay = displaySnapshot
+            restoreTabDisplay(saved)
+        }
+    }
+
+    var canRememberFolderDisplay: Bool { displayPath != nil && !isSearching && !isCategoryView }
+    private static let coversKey = "PhotoFolderCoverPaths.v1"
+    @Published private(set) var showsFolderCovers = false
+    func toggleFolderCovers() {
+        guard let path = displayPath else { return }
+        var paths = Set(UserDefaults.standard.stringArray(forKey: Self.coversKey) ?? [])
+        if paths.contains(path) { paths.remove(path) } else { paths.insert(path) }
+        UserDefaults.standard.set(Array(paths), forKey: Self.coversKey)
+        NotificationCenter.default.post(name: Self.displayChanged, object: path)
+    }
+
+    var remembersFolderDisplay: Bool { underlyingDisplay != nil }
+    var folderDisplayActionTitle: String {
+        remembersFolderDisplay ? L("folderDisplay.reset", "恢复此文件夹的默认显示方式") : L("folderDisplay.remember", "记住此文件夹的显示方式")
+    }
+
+    private func writeFolderDisplay(_ display: FolderDisplay?) {
+        guard let path = displayPath else { return }
+        var saved = UserDefaults.standard.dictionary(forKey: Self.folderDisplaysKey) ?? [:]
+        saved[path] = display.flatMap { try? JSONEncoder().encode($0) }
+        UserDefaults.standard.set(saved, forKey: Self.folderDisplaysKey)
+        NotificationCenter.default.post(name: Self.displayChanged, object: path)
+    }
+
+    func toggleFolderDisplay() {
+        guard canRememberFolderDisplay else { return }
+        if remembersFolderDisplay {
+            underlyingDisplay = FolderDisplay.defaults
+            writeFolderDisplay(nil)
+        } else {
+            writeFolderDisplay(displaySnapshot)
+        }
+    }
+
     func setLayout(_ newLayout: ViewLayout) {
         layout = newLayout
+        if remembersFolderDisplay { writeFolderDisplay(displaySnapshot) }
+        else { UserDefaults.standard.set(layoutRaw, forKey: "ViewLayout") }
     }
 
     func setCategoryFilter(_ category: FileCategory?) {
@@ -1829,9 +1927,12 @@ final class BrowserModel: ObservableObject {
         resetIconPositions()
         if let field { sortFieldRaw = field.rawValue }
         if let ascending { sortAscending = ascending }
-        if let foldersFirst {
-            self.foldersFirst = foldersFirst
-            UserDefaults.standard.set(foldersFirst, forKey: Self.foldersFirstKey)
+        if let foldersFirst { self.foldersFirst = foldersFirst }
+        if remembersFolderDisplay { writeFolderDisplay(displaySnapshot) }
+        else {
+            if let field { UserDefaults.standard.set(field.rawValue, forKey: "SortField") }
+            if let ascending { UserDefaults.standard.set(ascending, forKey: "SortAscending") }
+            if let foldersFirst { UserDefaults.standard.set(foldersFirst, forKey: Self.foldersFirstKey) }
         }
         applySort()
     }
@@ -1870,7 +1971,8 @@ final class BrowserModel: ObservableObject {
 
     func selectAll() {
         if let store = activeStorageCleanup { store.selectAll(); return }
-        selectedIDs = isWeChatCleanupView ? Set(weChatCleanup.visibleFiles.map(\.id)) : Set(displayedItems.map(\.id))
+        guard !isQQReceivedFilesView else { return }
+        selectedIDs = isWeChatAttachmentsView ? Set(weChatCleanup.visibleFiles.map(\.id)) : Set(displayedItems.map(\.id))
     }
 
     func clearSelection() {
@@ -2096,8 +2198,9 @@ final class BrowserModel: ObservableObject {
     }
 
     func retryFileTransfer() {
-        guard let result = lastTransferOutcome, let directory = result.destination, !result.retryURLs.isEmpty else { return }
-        startFileTransfer(result.retryURLs, to: directory, mode: result.isMoving ? .move : .copy, clipboardGeneration: result.clipboardGeneration)
+        guard canMutateFiles, let id = lastTransferOutcome?.jobID,
+              let job = fileTransferJob, job.id == id, !job.retried else { return }
+        observeTransfer(job.work, retrying: job)
     }
 
     func copyFiles(_ urls: [URL], to directory: URL) {
@@ -2137,68 +2240,45 @@ final class BrowserModel: ObservableObject {
     private func startFileTransfer(_ urls: [URL], to directory: URL, mode: FSEngine.TransferMode,
                                    clipboardGeneration: Int? = nil, shelfEntries: [FileShelfEntry]? = nil) {
         guard canMutateFiles, !urls.isEmpty else { return }
+        let request = LocalFileTransfer(urls: urls, destination: directory, mode: mode, shelf: shelfEntries,
+                                        clipboardGeneration: clipboardGeneration)
+        observeTransfer(.files(request))
+    }
+
+    private func observeTransfer(_ work: TransferWork, retrying previous: TransferJob? = nil) {
         let navigation = navigationID
-        let token = ScanCancellation()
-        fileTransferCancellation = token
-        let id = UUID()
-        fileTransferID = id
-        isBusy = true
-        lastTransferOutcome = nil
-        fileTransferProgress = FileTransferProgress(total: urls.count, isMoving: mode == .move)
-        let shelfByPath = shelfEntries.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
-        Task { [weak self] in
-            let items = await Self.fileItems(for: urls, cancelled: { token.isCancelled })
-            var outcome = await Task.detached(priority: .userInitiated) { [weak self] in
-                FileTransferService.transfer(items, to: directory, mode: mode, token: token, checkSource: { item in
-                    guard let shelfByPath else { return true }
-                    return shelfByPath[item.url.standardizedFileURL.path]?.isCurrent == true
-                }) { progress in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.fileTransferID == id else { return }
-                        self.fileTransferProgress = progress
-                    }
-                }
-            }.value
-            if !token.isCancelled {
-                let existing = Set(items.map { FileItem.canonicalID(for: $0.url) })
-                outcome.failures += urls.filter { !existing.contains(FileItem.canonicalID(for: $0)) }
-                    .map { L("operation.sourceMissing", "源文件不存在或不可读取：%@", $0.path) }
-            }
-            guard let self, self.fileTransferID == id else { return }
-            outcome.retryURLs += urls.filter { url in !items.contains { $0.id == FileItem.canonicalID(for: url) } }
-            if let shelfEntries {
-                // Shelf retries must go through the identity check again.
-                outcome.retryURLs = []
-                if mode == .move {
-                    let moved = Set(outcome.moves.map { $0.original.standardizedFileURL.path })
-                    FileShelfStore.shared.remove(Set(shelfEntries.filter { moved.contains($0.id) }))
-                }
-                FileShelfStore.shared.refresh()
-            }
-            outcome.clipboardGeneration = clipboardGeneration
-            self.lastTransferOutcome = outcome
-            self.fileTransferID = UUID()
+        let progress: (FileTransferProgress) -> Void = { [weak self] value in self?.fileTransferProgress = value }
+        let finish: (FileTransferOutcome) -> Void = { [weak self] outcome in
+            guard let self else { return }
+            var summary = outcome
+            if case .files(let request) = work, request.shelf != nil { summary.retryURLs = [] }
+            self.lastTransferOutcome = summary
             self.fileTransferProgress = nil
-            self.fileTransferCancellation = nil
-            if self.navigationID == navigation { self.isBusy = false }
-            FileOperationHistory.shared.record(title: L("action.moved", "移动"), moves: outcome.moves)
-            if mode == .move, !outcome.cancelled, outcome.failures.isEmpty, let clipboardGeneration {
-                self.clipboardStore.clear(ifGeneration: clipboardGeneration)
-            }
             if self.navigationID == navigation {
+                self.isBusy = false
                 self.statusMessage = outcome.summary
                 self.reload()
             }
-            NotificationCenter.default.post(name: .winFileFilesChanged, object: nil)
         }
+        let center = LocalTransferCenter.shared
+        let job: TransferJob?
+        if let previous { job = center.retry(previous, onProgress: progress, onFinish: finish) }
+        else { job = center.submit(work, clipboard: clipboardStore, onProgress: progress, onFinish: finish) }
+        guard let job else { return }
+        isBusy = true
+        lastTransferOutcome = nil
+        fileTransferJob = job
+        fileTransferProgress = job.progress
     }
 
-    func cancelFileTransfer() { fileTransferCancellation?.cancel() }
+    func cancelFileTransfer() {
+        if let job = fileTransferJob { LocalTransferCenter.shared.cancel(job) }
+    }
 
     func deleteSelection(permanently: Bool = false) {
         guard canMutateFiles else { return }
         if let store = activeStorageCleanup { store.requestTrash(); return }
-        if isWeChatCleanupView {
+        if isWeChatAttachmentsView {
             guard !isBusy, archiveProgress == nil else { return }
             weChatCleanup.requestTrash()
             return
@@ -2300,18 +2380,6 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    /// 在后台把 URL 列表解析成 FileItem（逐次 stat，量大时不占主线程）
-    private static func fileItems(for urls: [URL], cancelled: @escaping @Sendable () -> Bool = { false }) async -> [FileItem] {
-        await Task.detached(priority: .userInitiated) {
-            var items: [FileItem] = []
-            for url in urls {
-                if cancelled() { break }
-                if let item = FileItem(url: url, resourceKeys: FileSystemService.resourceKeys, showHidden: true) { items.append(item) }
-            }
-            return items
-        }.value
-    }
-
     func rename(_ item: FileItem, to newName: String) {
         guard canMutateFiles else { return }
         // 安卓条目走 MTP 重命名
@@ -2384,7 +2452,8 @@ final class BrowserModel: ObservableObject {
 
     func search(_ text: String, expanding: Bool = false) {
         if let store = activeStorageCleanup { store.search = text; return }
-        if isWeChatCleanupView { weChatCleanup.search = text; return }
+        if isQQReceivedFilesView { softwareCleanup.qqReceivedSearch = text; return }
+        if isWeChatAttachmentsView { weChatCleanup.search = text; return }
         let needle = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty || searchCriteria.isActive else { clearSearch(); return }
         guard searchCriteria.isValid else { return }

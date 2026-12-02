@@ -49,7 +49,7 @@ enum SnapshotRenderer {
 
     /// 视图模式：详情 / 大图标 / 主页 / 此电脑
     /// （分类与搜索依赖 Table 异步回填，不适合离屏截图，见文件头说明）
-    enum Mode: String { case details, icons, cards, split, home, thisPC, category, wechat, storage, software, search, archive }
+    enum Mode: String { case details, icons, cards, split, home, thisPC, category, wechat, storage, software, qq, analysis, search, archive }
 
     private static var snapshotFolder: URL? {
         let arguments = CommandLine.arguments
@@ -61,8 +61,7 @@ enum SnapshotRenderer {
     static func render(path: String, mode: Mode = .details) {
         NSApp.appearance = NSAppearance(named: CommandLine.arguments.contains("--dark-preview") ? .darkAqua : .aqua)
         if mode == .search || mode == .archive { renderDialogPreview(path: path, mode: mode); return }
-        if mode == .storage { renderStoragePreview(path: path); return }
-        if mode == .software { renderStoragePreview(path: path, softwareMode: true); return }
+        if mode == .storage || mode == .software || mode == .qq || mode == .analysis { renderStoragePreview(path: path, mode: mode); return }
         if mode == .wechat { renderWeChatPreview(path: path); return }
         let defaults = UserDefaults.standard
         let originalPreferences = defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "WinFile")
@@ -98,7 +97,7 @@ enum SnapshotRenderer {
             if let first = model.items.first(where: { !$0.isContainer }) {
                 model.selectedIDs = [first.id]
             }
-        case .home, .thisPC, .wechat, .storage, .software, .search, .archive:
+        case .home, .thisPC, .wechat, .storage, .software, .qq, .analysis, .search, .archive:
             engine.restrictScopeForTesting([demo])
         case .category:
             // 分类视图：用于验证网格是否完整渲染所有条目
@@ -271,17 +270,35 @@ enum SnapshotRenderer {
         print("WeChat fixture preview: \(path)")
     }
 
-    private static func renderStoragePreview(path: String, softwareMode: Bool = false) {
+    private static func renderStoragePreview(path: String, mode: Mode) {
         let fm = FileManager.default
+        let softwareMode = mode == .software || mode == .qq || mode == .analysis
         let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("WinFile-Storage-Preview-" + UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
         var samples = [("Library/Caches/com.example.Editor/编辑器缓存.bin", 128 * 1024),
                        ("Library/Logs/com.example.Editor/应用日志.log", 16 * 1024),
                        ("Downloads/软件安装包.dmg", 1024 * 1024), ("Documents/演示项目/演示视频.mov", 0),
                        ("WeChat Files/wxid_demo/FileStorage/File/2026-10/演示附件.pdf", 32 * 1024)]
+        let applications = root.appendingPathComponent("Applications", isDirectory: true)
+        let bundleID = mode == .qq ? "com.tencent.qq" : "com.microsoft.VSCode"
         if softwareMode {
+            let name = mode == .qq ? "QQ" : "Visual Studio Code"
+            let contents = applications.appendingPathComponent(name + ".app/Contents", isDirectory: true)
+            try? fm.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info = ["CFBundleIdentifier": bundleID, "CFBundleName": name, "CFBundlePackageType": "APPL"]
+            try? PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        if mode == .qq {
+            let folder = "Library/Containers/com.tencent.qq/Data/Library/Application Support/QQ/12345678/nt_data/File/2026-12/"
+            samples += [(folder + "项目需求.pdf", 124 * 1024), (folder + "会议记录.txt", 8 * 1024),
+                        (folder + "设计素材.zip", 648 * 1024), ("Downloads/群文件清单.xlsx", 42 * 1024)]
+        } else if softwareMode {
             samples += [("Library/Application Support/Google/Chrome/Default/Cache/浏览器缓存.bin", 256 * 1024),
-                        ("Library/Application Support/Code/Cache/代码编辑器缓存.bin", 64 * 1024)]
+                        ("Library/Application Support/Code/Cache/代码编辑器缓存.bin", 64 * 1024),
+                        ("Library/Application Support/com.microsoft.VSCode/User/编辑器设置.json", 8 * 1024),
+                        ("Library/Caches/com.microsoft.VSCode/工作区索引.bin", 128 * 1024),
+                        ("Library/Logs/com.microsoft.VSCode/扩展日志.log", 12 * 1024)]
         }
         for (name, size) in samples {
             let url = root.appendingPathComponent(name)
@@ -293,12 +310,26 @@ enum SnapshotRenderer {
             }
             try? fm.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86400)], ofItemAtPath: url.path)
         }
+        if mode == .qq {
+            let downloaded = root.appendingPathComponent("Downloads/群文件清单.xlsx")
+            let tag = Data("0081;67bc0000;QQ;\(UUID().uuidString)".utf8)
+            _ = tag.withUnsafeBytes {
+                setxattr(downloaded.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+            }
+        }
         let domain = "WinFile.StoragePreview." + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
-        let store = StorageCleanupModel(home: root, defaults: defaults, softwareMode: softwareMode)
-        if softwareMode { store.selectSoftware("com.microsoft.vscode") }
-        store.accept(StorageCleanupService.scan(store.configuration, running: []))
+        let store = StorageCleanupModel(home: root, defaults: defaults, softwareMode: softwareMode, applicationRoots: [applications])
+        if softwareMode {
+            store.prepareSoftwarePage()
+            let deadline = Date().addingTimeInterval(5)
+            while store.isDiscoveringSoftware && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            store.selectSoftware(bundleID.lowercased())
+        }
+        if !CommandLine.arguments.contains("--idle-preview") {
+            store.accept(StorageCleanupService.scan(store.configuration, running: []))
+        }
         let chatRoot = root.appendingPathComponent("WeChat Files")
         let chatStore = WeChatCleanupModel(initialResult: WeChatCleanupService.scan(roots: [chatRoot]),
                                           homeDirectory: root, customRoots: [chatRoot])
@@ -313,7 +344,9 @@ enum SnapshotRenderer {
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = softwareMode ? "WinFile — 软件清理测试" : "WinFile — 空间清理测试"
         let content = AnyView(ZStack {
-            CleanupHubView(model: model, dialog: .constant(nil))
+            if mode == .analysis {
+                AllSoftwareAnalysisView(analysis: store.analysis, rescan: store.refreshSoftwareChoices, openFolder: { _ in }, locateFile: { _ in })
+            } else { CleanupHubView(model: model, dialog: .constant(nil)) }
             if CommandLine.arguments.contains("--cleanup-progress-preview") {
                 CleanupProgressOverlay(completed: 37, total: 120, isStopping: false, stop: {})
             }
@@ -359,7 +392,26 @@ enum SnapshotRenderer {
             try fm.createDirectory(at: nested, withIntermediateDirectories: true)
             try "LeafFiles\n\n这是嵌套目录中的安全测试文档。\n".write(to: nested.appendingPathComponent("阅读说明.txt"), atomically: true, encoding: .utf8)
             try fm.createDirectory(at: folders.appendingPathComponent("空文件夹"), withIntermediateDirectories: true)
-            let archive = try ArchiveService.compress([note, table, folders], to: root, name: "项目资料")
+            var sources = [note, table, folders]
+            if mode == .archive {
+                let colors = root.appendingPathComponent("品牌色.json")
+                try ##"{"accent":"#19845E","background":"#FFFFFF"}"##.write(to: colors, atomically: true, encoding: .utf8)
+                let handoff = root.appendingPathComponent("交付说明.md")
+                try "# 客户端交付\n\n图标、配色及文件清单。".write(to: handoff, atomically: true, encoding: .utf8)
+                sources += [colors, handoff]
+                let icon = root.appendingPathComponent("应用图标.png")
+                if let tiff = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath).tiffRepresentation,
+                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    try png.write(to: icon)
+                    sources.append(icon)
+                }
+                let brief = root.appendingPathComponent("设计规范.pdf")
+                let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 540, height: 720))
+                page.string = "LeafFiles 设计规范\n\n图标与配色"
+                try page.dataWithPDF(inside: page.bounds).write(to: brief)
+                sources.append(brief)
+            }
+            let archive = try ArchiveService.compress(sources, to: root, name: "项目交付资料")
             let directory = mode == .search ? snapshotFolder ?? root : root
             let engine = FSEngine(); engine.restrictScopeForTesting([directory])
             let browser = BrowserModel(engine: engine, startDirectory: directory)

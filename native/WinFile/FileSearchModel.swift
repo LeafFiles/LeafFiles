@@ -1,13 +1,14 @@
 import Combine
 import Foundation
 
-struct FileSearchRequest: Equatable {
+struct FileSearchRequest: Codable, Equatable {
     var root: URL
     var query: String
     var criteria = FileSearchCriteria()
     var recursive = true
     var showHidden = false
     var includeText = false
+    var includeImageText = false
 
     var isValid: Bool {
         root.isFileURL && criteria.isValid
@@ -48,7 +49,7 @@ final class FileSearchModel: ObservableObject {
                 FileSystemService.searchReport(under: request.root,
                     matching: request.query.trimmingCharacters(in: .whitespacesAndNewlines),
                     limit: limit, entryLimit: budget, showHidden: request.showHidden,
-                    criteria: request.criteria, recursive: request.recursive, includeText: request.includeText,
+                    criteria: request.criteria, recursive: request.recursive, includeText: request.includeText, includeImageText: request.includeImageText,
                     progress: { count in
                         Task { @MainActor [weak self] in
                             guard let self, self.generation == id else { return }
@@ -78,5 +79,13 @@ final class FileSearchModel: ObservableObject {
         generation = UUID(); cancellation?.cancel(); task?.cancel(); task = nil
         cancellation = nil; isSearching = false
     }
+    func resetResults() {
+        close()
+        report = FileScanReport()
+        request = nil
+        error = nil
+        visited = 0
+    }
+
     deinit { cancellation?.cancel(); task?.cancel() }
 }

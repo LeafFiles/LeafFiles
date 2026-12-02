@@ -4,6 +4,8 @@ import Foundation
 
 @MainActor
 final class WeChatCleanupModel: ObservableObject {
+    var waitsForAttachmentScan = false
+
     /// 排序状态：字段与方向合并为一个原子值。
     ///
     /// 之前分成 sort / sortAscending 两个 @Published，一次表头点击会连续发布

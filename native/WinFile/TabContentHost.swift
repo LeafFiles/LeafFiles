@@ -90,7 +90,7 @@ struct TabContentHost: View {
                 FileTableView(engine: engine, model: model, dialog: $dialog)
             } else {
                 FileIconGridView(style: model.layout == .cards ? .cards : .icons, engine: engine, model: model, dialog: $dialog)
-                    .id(model.layout)
+                    .id(model.layout.rawValue + (model.showsFolderCovers ? ".covers" : ""))
             }
             // 仅文件列表视图才显示空状态；自定义页面（主页/此电脑/应用数据/
             // 安卓设备/应用程序）不使用 displayedItems，否则会误报"此文件夹为空"

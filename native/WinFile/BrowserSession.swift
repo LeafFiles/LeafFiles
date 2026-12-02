@@ -1,6 +1,22 @@
 import Foundation
 
+struct FolderDisplay: Codable, Equatable {
+    var layout: String
+    var sort: String
+    var ascending: Bool
+    var foldersFirst: Bool
+
+    static var defaults: FolderDisplay {
+        let store = UserDefaults.standard
+        return FolderDisplay(layout: store.string(forKey: "ViewLayout") ?? ViewLayout.details.rawValue,
+                             sort: store.string(forKey: "SortField") ?? SortField.name.rawValue,
+                             ascending: store.object(forKey: "SortAscending") as? Bool ?? true,
+                             foldersFirst: store.object(forKey: "SortFoldersFirst") as? Bool ?? true)
+    }
+}
+
 struct SavedBrowserTab: Codable {
+    var underlyingDisplay: FolderDisplay?
     var kind: String
     var path: String?
     var category: String?
@@ -17,6 +33,7 @@ struct SavedBrowserTab: Codable {
     var criteria: FileSearchCriteria?
 
     @MainActor init(model: BrowserModel) {
+        underlyingDisplay = model.underlyingDisplay
         sort = model.sortField.rawValue
         ascending = model.sortAscendingFlag
         foldersFirst = model.foldersFirst
@@ -24,7 +41,7 @@ struct SavedBrowserTab: Codable {
         query = model.isSearching ? model.searchQuery : ""
         hidden = model.showHidden
         wechat = model.isWeChatCleanupView ? model.weChatCleanup.filterState : nil
-        software = model.isWeChatCleanupView ? model.softwareCleanup.selectedSoftwareID : nil
+        software = model.isWeChatCleanupView ? model.softwareCleanup.softwareIDForSession : nil
         cleanupSection = model.isCleanupView ? model.cleanupSection : nil
         criteria = model.isSearching ? model.searchCriteria : nil
         switch model.selection {
@@ -41,13 +58,10 @@ struct SavedBrowserTab: Codable {
 
     @MainActor func apply(to model: BrowserModel) {
         model.showHidden = hidden ?? model.showHidden
-        if let foldersFirst { model.foldersFirst = foldersFirst }
-        model.sortField = SortField(rawValue: sort) ?? .name
-        model.sortAscendingFlag = ascending
-        model.layout = ViewLayout(rawValue: layout) ?? .details
+        model.restoreTabDisplay(underlyingDisplay ?? FolderDisplay(layout: layout, sort: sort, ascending: ascending,
+                                                                   foldersFirst: foldersFirst ?? model.foldersFirst))
         if destination == .weChatCleanup {
-            let softwareID = software ?? "wechat"
-            model.selectCleanupSoftware(model.softwareCleanup.softwareChoices.contains { $0.id == softwareID } ? softwareID : "wechat")
+            model.softwareCleanup.restoreSoftwareSelection(software ?? "wechat")
             model.weChatCleanup.restoreFilters(wechat)
         }
         model.searchCriteria = criteria ?? FileSearchCriteria()

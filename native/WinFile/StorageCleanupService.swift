@@ -149,14 +149,14 @@ enum StorageCleanupService {
         let path = url.standardizedFileURL.path, boundary = root.standardizedFileURL.path
         return path == boundary || path.hasPrefix(boundary + "/")
     }
-    private static func metadata(_ url: URL) -> stat? {
+    static func metadata(_ url: URL) -> stat? {
         var value = stat()
         return url.withUnsafeFileSystemRepresentation { p in
             guard let p, lstat(p, &value) == 0 else { return nil }
             return value
         }
     }
-    private static func physical(_ url: URL) -> Bool {
+    static func physical(_ url: URL) -> Bool {
         url.standardizedFileURL.path == url.resolvingSymlinksInPath().path
     }
     private static func protectedOwner(_ value: String) -> Bool {

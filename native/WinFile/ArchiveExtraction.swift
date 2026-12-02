@@ -5,12 +5,26 @@ extension ArchiveService {
     /// Extract into private staging first, then publish only the selected paths.
     static func extractSelected(_ paths: [String], from contents: ArchiveContents, to destination: URL,
                                 password: String?, cancellation: ScanCancellation) throws -> [URL] {
-        let selected = Array(Set(paths)).sorted()
-        guard !selected.isEmpty, destination.isFileURL,
-              selected.allSatisfy({ path in
-                  !path.isEmpty && !path.hasPrefix("/") && !path.split(separator: "/").contains("..") &&
-                  contents.entries.contains { $0.path == path || $0.path.hasPrefix(path + "/") }
-              }) else { throw ArchiveError.invalidListing }
+        try checkCancellation(cancellation)
+        let wanted = Set(paths)
+        let selected = wanted.sorted()
+        guard !selected.isEmpty, destination.isFileURL else { throw ArchiveError.invalidListing }
+        let direct = directZipSelection(selected, in: contents)
+        if direct == nil {
+            var missing = wanted
+            for entry in contents.entries where !missing.isEmpty {
+                try checkCancellation(cancellation)
+                var path = entry.path[...]
+                while !path.isEmpty {
+                    missing.remove(String(path))
+                    guard let separator = path.lastIndex(of: "/") else { break }
+                    path = path[..<separator]
+                }
+            }
+            guard missing.isEmpty, selected.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..") }) else {
+                throw ArchiveError.invalidListing
+            }
+        }
         guard try ArchiveSourceStamp(contents.archive) == contents.sourceStamp else { throw ArchiveError.archiveChanged }
         let fm = FileManager.default
         let work = destination.resolvingSymlinksInPath().appendingPathComponent(".WinFile-selected-\(UUID().uuidString)")
@@ -18,10 +32,16 @@ extension ArchiveService {
         defer { removeStaging(work) }
         let payload = work.appendingPathComponent("payload")
         try fm.createDirectory(at: payload, withIntermediateDirectories: false)
-        _ = try extract(contents.archive, to: payload, password: password, cancellation: cancellation)
+        if let members = direct {
+            try unpackSelected(members, contents: contents, into: payload, work: work, password: password, cancellation: cancellation)
+        } else {
+            _ = try extract(contents.archive, to: payload, password: password, cancellation: cancellation)
+        }
         guard try ArchiveSourceStamp(contents.archive) == contents.sourceStamp else { throw ArchiveError.archiveChanged }
         try checkCancellation(cancellation)
-        let roots = selected.filter { path in !selected.contains { $0 != path && path.hasPrefix($0 + "/") } }
+        let roots = selected.filter { path in
+            !path.indices.contains { path[$0] == "/" && wanted.contains(String(path[..<$0])) }
+        }
         var names = Set<String>()
         let pairs: [(URL, URL)] = try roots.map { path in
             let source = payload.appendingPathComponent(path)
@@ -47,6 +67,53 @@ extension ArchiveService {
         }
         return committed.map { $0.1 }
     }
+    // ditto restores AppleDouble metadata in the full extraction path. Keep using
+    // it for such archives, and retain existing directory and link semantics.
+    static func directZipSelection(_ paths: [String], in contents: ArchiveContents) -> [ArchiveMember]? {
+        guard contents.archive.pathExtension.lowercased() == "zip" else { return nil }
+        let wanted = Set(paths)
+        var picked: [ArchiveMember] = []
+        var seen = Set<String>()
+        for member in contents.entries {
+            let parts = member.path.split(separator: "/")
+            guard !member.isLink, !parts.contains("__MACOSX"), !parts.contains(where: { $0.hasPrefix("._") }) else { return nil }
+            if wanted.contains(member.path) {
+                guard !member.isDirectory, member.size != nil, seen.insert(member.path.lowercased()).inserted,
+                      !member.path.contains("\\"), !parts.contains("."), !member.path.hasPrefix("\u{FEFF}"),
+                      parts.joined(separator: "/") == member.path else { return nil }
+                picked.append(member)
+            }
+        }
+        return picked.count == wanted.count ? picked : nil
+    }
+
+    private static func unpackSelected(_ members: [ArchiveMember], contents: ArchiveContents, into payload: URL,
+                                       work: URL, password: String?, cancellation: ScanCancellation) throws {
+        guard let engine = sevenZipURL else { throw ArchiveError.engineMissing }
+        let current = try listMembers(contents.archive, engine: engine, password: password, work: work, cancellation: cancellation)
+        guard contents.entries == current else { throw ArchiveError.archiveChanged }
+        if password == nil && members.contains(where: \.encrypted) { throw ArchiveError.passwordRequired }
+        let required = members.compactMap(\.size).reduce(Int64(0)) { sum, size in
+            sum > Int64.max - size ? Int64.max : sum + size
+        }
+        let fm = FileManager.default
+        if let free = try fm.attributesOfFileSystem(forPath: work.path)[.systemFreeSize] as? NSNumber,
+           required > free.int64Value { throw ArchiveError.insufficientSpace }
+        let list = work.appendingPathComponent("members.txt")
+        try members.map(\.path).joined(separator: "\n").write(to: list, atomically: true, encoding: .utf8)
+        _ = try execute(engine: engine, arguments: ["x", "-y", "-aos", "-spd", "-ssc", "-r-", "-scsUTF-8",
+                        "-i@" + list.path, "-bso0", "-bsp0", "-o" + payload.path, "--", contents.archive.path],
+                        password: password, work: work, cancellation: cancellation)
+        try validateExtractedTree(payload, cancellation: cancellation)
+        for member in members {
+            try checkCancellation(cancellation)
+            let values = try payload.appendingPathComponent(member.path)
+                .resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  values.fileSize.map(Int64.init) == member.size else { throw ArchiveError.invalidListing }
+        }
+    }
+
     static var sevenZipURL: URL? {
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/7zz")
         let development = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

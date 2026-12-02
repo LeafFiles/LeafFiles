@@ -1,8 +1,7 @@
 // 压缩与解压
 //
 // 实现说明（都是实测得出的）：
-//   - 压缩用 /usr/bin/zip：默认写 UTF-8 文件名，中文不乱码
-//     （ditto 写入的是历史编码，解压时中文名会乱码）
+//   - 普通 ZIP 使用系统 zip；Windows 分享使用 bsdtar 明确声明 UTF-8 文件名。
 //   - 解压先解到临时目录、再逐项合并进目标：全程零覆盖 ——
 //     目标已有同名项时改解到「<压缩包名> 解压」独立文件夹
 //     （与 macOS 归档实用工具行为一致），绝不静默覆盖用户文件
@@ -15,6 +14,7 @@ enum ArchiveError: LocalizedError {
     case unsupported, engineMissing, passwordRequired, wrongPassword, cancelled, unsafePath, insufficientSpace
     case invalidListing, previewTooLarge, archiveChanged
     case missingVolume(String)
+    case windowsName(path: String, reason: String)
     case noSelection, noCompressibleFiles
     case commandFailed(String, Int32)
     case alreadyExists(URL)
@@ -33,6 +33,8 @@ enum ArchiveError: LocalizedError {
         case .archiveChanged: return L("archive.error.changed", "压缩包已发生变化，请关闭预览后重新打开。")
         case .missingVolume(let name): return L("archive.error.volume", "分卷不完整或压缩包已截断。请将所有分卷放在同一文件夹后重试。%@", name.isEmpty ? "" : "\n" + name)
 
+        case .windowsName(let path, let reason):
+            return L("archive.windows.issue", "“%@”%@。请改名后重试，或使用普通 ZIP。", path, reason)
         case .noSelection:
             return L("archive.error.noSelection", "请先选择要压缩的项目")
         case .noCompressibleFiles:
@@ -82,8 +84,7 @@ enum ArchiveService {
     /// 压缩若干项目到目标位置。
     ///
     /// 实现要点（都是实测得出的）：
-    ///   1. 用 `/usr/bin/zip` 而非 ditto：ditto 写入的文件名是历史编码，
-    ///      解压时中文名会乱码；zip 默认写 UTF-8。
+    ///   1. Windows 分享先检查文件名，再创建带 UTF-8 文件名标记的 ZIP。
     ///   2. **以父目录为工作目录**、用项目名作为入参：这样压缩包内保留顶层目录，
     ///      解压后不会把内容铺平（否则「压缩文件夹」再解压会散落一地）。
     ///   3. `-y` 保留符号链接本身（而不是跟随成实体文件）。
@@ -94,8 +95,15 @@ enum ArchiveService {
     ///   - name: 压缩包文件名（不含扩展名）
     /// - Returns: 生成的压缩包 URL
     @discardableResult
-    static func compress(_ urls: [URL], to destination: URL, name: String,
+    static func compress(_ urls: [URL], to destination: URL, name: String, checkWindowsNames: Bool = false,
                          cancellation: ScanCancellation = ScanCancellation(),
+                         onProgress: @escaping (Double?) -> Void = { _ in }) throws -> URL {
+        try compress(checkedSources: urls, to: destination, name: name, checkWindowsNames: checkWindowsNames,
+                     cancellation: cancellation, validateSource: { _ in }, onProgress: onProgress)
+    }
+
+    static func compress(checkedSources urls: [URL], to destination: URL, name: String, checkWindowsNames: Bool = false,
+                         cancellation: ScanCancellation, validateSource: (URL) throws -> Void,
                          onProgress: @escaping (Double?) -> Void = { _ in }) throws -> URL {
         try checkCancellation(cancellation)
         guard !urls.isEmpty else { throw ArchiveError.noSelection }
@@ -105,6 +113,7 @@ enum ArchiveService {
         let fm = FileManager.default
         let destinationPath = destination.standardizedFileURL.resolvingSymlinksInPath().path
         for source in sources {
+            try validateSource(source)
             let values = try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             let sourcePath = source.standardizedFileURL.resolvingSymlinksInPath().path
             if values?.isDirectory == true && values?.isSymbolicLink != true &&
@@ -141,34 +150,54 @@ enum ArchiveService {
                     groups[key] = group
                     names.append(group.lastPathComponent)
                 }
+                try validateSource(url)
                 try fm.copyItem(at: url, to: group.appendingPathComponent(url.lastPathComponent))
             }
-            try runZip(at: staging, names: names, target: stagedArchive, cancellation: cancellation, onProgress: onProgress)
+            try runZip(at: staging, names: names, target: stagedArchive, checkWindowsNames: checkWindowsNames, cancellation: cancellation, onProgress: onProgress)
         } else {
-            try runZip(at: sources[0].deletingLastPathComponent(), names: sources.map(\.lastPathComponent), target: stagedArchive,
+            try runZip(at: sources[0].deletingLastPathComponent(), names: sources.map(\.lastPathComponent), target: stagedArchive, checkWindowsNames: checkWindowsNames,
                        cancellation: cancellation, onProgress: onProgress)
         }
         try checkCancellation(cancellation)
+        try sources.forEach(validateSource)
+        try checkCancellation(cancellation)
         let target = uniqueArchiveURL(in: destination, baseName: name)
+        if checkWindowsNames { try validateWindowsComponent(target.lastPathComponent, path: target.lastPathComponent) }
         try fm.moveItem(at: stagedArchive, to: target)
         onProgress(1)
         return target
     }
 
-    private static func isMacMetadataName(_ name: String) -> Bool {
+    static func isMacMetadataName(_ name: String) -> Bool {
         name == ".DS_Store" || name == "__MACOSX" || name.hasPrefix("._")
     }
 
     /// 以 base 为工作目录执行 zip
-    private static func runZip(at base: URL, names: [String], target: URL,
+    private static func runZip(at base: URL, names: [String], target: URL, checkWindowsNames: Bool,
                                cancellation: ScanCancellation, onProgress: (Double?) -> Void) throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        // Exclude only macOS metadata at every depth; retain other hidden files and symlinks.
-        // End the exclude list before literal input names, including names starting with a dash.
-        let excluded = [".DS_Store", "*/.DS_Store", "._*", "*/._*",
-                        "__MACOSX", "__MACOSX/*", "*/__MACOSX", "*/__MACOSX/*"]
-        process.arguments = ["-r", "-y", "-db", "-dc", target.path, "-x"] + excluded + ["--"] + names
+        if checkWindowsNames {
+            try validateWindowsInputs(at: base, names: names, cancellation: cancellation)
+            // bsdtar sets the ZIP UTF-8 name flag. macOS Info-ZIP can omit it for UTF-8 bytes.
+            // A NUL-separated list keeps input names such as "-C" and "@notes" literal.
+            let listURL = target.deletingLastPathComponent().appendingPathComponent("inputs")
+            var list = Data()
+            for name in names {
+                list.append(contentsOf: name.utf8)
+                list.append(0)
+            }
+            try list.write(to: listURL)
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            process.arguments = ["-cf", target.path, "--format", "zip", "--options", "zip:hdrcharset=UTF-8",
+                                 "--no-mac-metadata", "--no-xattrs", "--no-acls", "--no-fflags",
+                                 "--exclude", ".DS_Store", "--exclude", "._*", "--exclude", "__MACOSX",
+                                 "--null", "-T", listURL.path]
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+            let excluded = [".DS_Store", "*/.DS_Store", "._*", "*/._*",
+                            "__MACOSX", "__MACOSX/*", "*/__MACOSX", "*/__MACOSX/*"]
+            process.arguments = ["-r", "-y", "-db", "-dc", target.path, "-x"] + excluded + ["--"] + names
+        }
         process.currentDirectoryURL = base
         let logURL = target.deletingLastPathComponent().appendingPathComponent("zip.log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
@@ -184,7 +213,7 @@ enum ArchiveService {
                 if stoppingAt == nil { process.terminate(); stoppingAt = Date() }
                 else if Date().timeIntervalSince(stoppingAt!) > 2 { kill(process.processIdentifier, SIGKILL) }
             }
-            if let fraction = zipFileProgress(logURL), fraction != lastFraction {
+            if !checkWindowsNames, let fraction = zipFileProgress(logURL), fraction != lastFraction {
                 lastFraction = fraction; onProgress(fraction)
             }
             Thread.sleep(forTimeInterval: 0.08)

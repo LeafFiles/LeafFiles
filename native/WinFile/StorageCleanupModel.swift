@@ -16,7 +16,13 @@ struct SoftwareCleanupApp: Identifiable {
     static let otherSourceID = "__winfile_other_apps__"
     let id: String
     let name: String
-    var title: String { id == "wechat" ? L("software.wechat", "微信") : name }
+    var title: String {
+        switch id {
+        case "wechat": return L("software.wechat", "微信")
+        case StorageCleanupService.baiduBundleID: return L("software.baidu", "百度网盘")
+        default: return name
+        }
+    }
 
     /// Returns a display name or the stable key for unidentified applications.
     /// Presentation only: keep the original bundle ID and scan rule intact for
@@ -49,6 +55,54 @@ struct SoftwareCleanupApp: Identifiable {
             && !["settings", "preference", "preferences"].contains(where: { lower.hasSuffix($0) })
             && !["辅助程序", "更新程序", "安装程序", "登录项", "扩展程序"].contains(where: { title.contains($0) })
             && !lower.hasPrefix("winfile-install-")
+    }
+}
+
+@MainActor
+final class SoftwareAnalysisModel: ObservableObject {
+    @Published private(set) var apps: [SoftwareDataApp] = []
+    @Published private(set) var usage: [String: [SoftwareDataUsage]] = [:]
+    @Published private(set) var downloads = DownloadInventory()
+    @Published private(set) var loading = false
+    private var worker: Task<Void, Never>?
+
+    deinit { worker?.cancel() }
+
+    func beginDiscovery() {
+        cancel()
+        apps = []; usage = [:]; downloads = DownloadInventory()
+        loading = true
+    }
+
+    func analyze(_ catalog: [SoftwareDataApp], home: URL) {
+        worker = Task.detached(priority: .utility) { [weak self] in
+            let inventory = DownloadAttribution.scan(home: home, apps: catalog, cancelled: { Task.isCancelled })
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard !Task.isCancelled else { return }
+                self?.downloads = inventory
+                self?.apps = catalog
+            }
+            for app in catalog {
+                guard !Task.isCancelled else { return }
+                let measured = SoftwareDataService.measure(app.locations, cancelled: { Task.isCancelled })
+                await MainActor.run { [weak self] in
+                    guard !Task.isCancelled else { return }
+                    self?.usage[app.id] = measured
+                }
+            }
+            await MainActor.run { [weak self] in
+                guard !Task.isCancelled else { return }
+                self?.loading = false
+                self?.worker = nil
+            }
+        }
+    }
+
+    func cancel() {
+        worker?.cancel()
+        worker = nil
+        if loading { loading = false }
     }
 }
 
@@ -88,9 +142,30 @@ final class StorageCleanupModel: ObservableObject {
     @Published private(set) var ignored: [URL]
     @Published private(set) var history: [StorageCleanupHistoryEntry]
     @Published private(set) var message: String?
+    let analysis = SoftwareAnalysisModel()
+    private var softwarePageActive = false
     let softwareMode: Bool
-    @Published private(set) var softwareChoices: [SoftwareCleanupApp] = []
+    @Published private(set) var softwareChoices = [SoftwareCleanupApp(id: "wechat", name: "WeChat")]
     @Published private(set) var selectedSoftwareID = "wechat"
+    @Published private(set) var softwareDataLocations: [SoftwareDataLocation] = []
+    @Published private(set) var softwareDataUsage: [SoftwareDataUsage] = []
+    @Published private(set) var isMeasuringSoftwareData = false
+    @Published private(set) var isDiscoveringSoftware = false
+    @Published private(set) var softwareDataScanIncomplete = false
+    @Published private var qqInboxSelected = true
+    @Published private(set) var qqReceivedFiles = QQReceivedFilesResult()
+    @Published private(set) var isScanningQQReceivedFiles = false
+    @Published private(set) var hasScannedQQReceivedFiles = false
+    @Published private(set) var qqReceivedCustomFolder: URL?
+    @Published var qqReceivedSearch = ""
+    @Published private var pendingSoftwareID: String?
+    var isRestoringSoftware: Bool { pendingSoftwareID != nil }
+    var softwareIDForSession: String { pendingSoftwareID ?? selectedSoftwareID }
+    private var softwareCatalog: [String: SoftwareDataApp]?
+    private var discoveryTask: Task<Void, Never>?
+    private var measurementTask: Task<Void, Never>?
+    private var qqScanTask: Task<Void, Never>?
+    let applicationRoots: [URL]?
     private(set) var pendingFiles: [StorageCleanupFile] = []
     private let home: URL
     private let defaults: UserDefaults
@@ -102,19 +177,24 @@ final class StorageCleanupModel: ObservableObject {
     private static let ignoreKey = "StorageCleanup.ignored.v1"
     private static let historyKey = "StorageCleanup.history.v1"
     private static let downloadFolderKey = "StorageCleanup.baiduDownloadFolder.v1"
+    private static let qqFolderKey = "StorageCleanup.qqReceivedFolder.v1"
 
-    init(home: URL = FileSystemService.realHomeDirectory(), defaults: UserDefaults = .standard, softwareMode: Bool = false) {
+    init(home: URL = FileSystemService.realHomeDirectory(), defaults: UserDefaults = .standard, softwareMode: Bool = false,
+         applicationRoots: [URL]? = nil) {
+        self.applicationRoots = applicationRoots
         self.home = home.resolvingSymlinksInPath(); self.defaults = defaults; self.softwareMode = softwareMode
         ignored = (defaults.stringArray(forKey: Self.ignoreKey) ?? []).map { URL(fileURLWithPath: $0) }
         downloadFolder = defaults.string(forKey: Self.downloadFolderKey).map { URL(fileURLWithPath: $0) }
+        qqReceivedCustomFolder = defaults.string(forKey: Self.qqFolderKey).map { URL(fileURLWithPath: $0) }
         if let data = defaults.data(forKey: Self.historyKey), let value = try? JSONDecoder().decode([StorageCleanupHistoryEntry].self, from: data) {
             history = Array(value.prefix(30))
         } else { history = [] }
-        if softwareMode { refreshSoftwareChoices() }
     }
-    deinit { task?.cancel() }
+    deinit { task?.cancel(); discoveryTask?.cancel(); measurementTask?.cancel(); qqScanTask?.cancel() }
     var busy: Bool { isScanning || isCleaning }
     var isBaidu: Bool { softwareMode && selectedSoftwareID == StorageCleanupService.baiduBundleID }
+    var isQQ: Bool { softwareMode && selectedSoftwareID == QQReceivedFilesService.bundleID }
+    var showsQQReceivedFiles: Bool { isQQ && qqInboxSelected }
     var availableKinds: [StorageCleanupKind] { softwareMode ? (isBaidu ? [.download, .cache, .log] : [.cache, .log]) : StorageCleanupKind.allCases }
     var folderPickerTitle: String { isBaidu ? L("software.baiduChooseFolder", "选择百度网盘下载目录…") : L("cleanup.chooseFolder", "选择大文件扫描目录…") }
     var downloadScopeDescription: String {
@@ -122,38 +202,228 @@ final class StorageCleanupModel: ObservableObject {
         return roots.isEmpty ? L("software.baiduMissing", "未找到常见下载目录，请选择百度网盘实际使用的下载文件夹。") : roots.map(\.path).joined(separator: "\n")
     }
     var softwareTitle: String { softwareChoices.first { $0.id == selectedSoftwareID }?.title ?? selectedSoftwareID }
-    func refreshSoftwareChoices() {
-        guard softwareMode, !busy else { return }
+    private nonisolated static func cleanupCatalog(installed: [SoftwareDataApp], home: URL, downloadFolder: URL?, applicationRoots: [URL]?) -> [String: SoftwareDataApp] {
+        let discovered = installed.filter { !$0.locations.isEmpty || $0.id == QQReceivedFilesService.bundleID }
+        guard !Task.isCancelled else { return [:] }
+        var catalog = Dictionary(uniqueKeysWithValues: discovered.map { ($0.id, $0) })
         let names = ["com.google.chrome": "Google Chrome", "com.microsoft.edgemac": "Microsoft Edge",
                      "com.brave.browser": "Brave", "com.microsoft.vscode": "Visual Studio Code",
                      "com.tinyspeck.slackmacgap": "Slack", "com.hnc.discord": "Discord",
                      "com.microsoft.teams2": "Microsoft Teams", "com.baidu.netdisk": L("software.baidu", "百度网盘")]
-        var apps: [String: SoftwareCleanupApp] = [:]
+        var ruleLocations: [String: [SoftwareDataLocation]] = [:]
+        var ruleNames: [String: String] = [:]
         let config = StorageCleanupConfiguration(home: home, downloadFolder: downloadFolder, kinds: [.cache, .log, .download])
         for rule in StorageCleanupService.rules(config) {
             guard let rawID = rule.bundleID else { continue }
             let id = rawID.lowercased()
-            guard !id.hasPrefix("com.tencent.xinwechat"), !id.hasPrefix("com.tencent.wechat") else { continue }
+            guard catalog[id] == nil else { continue }
             let name = names[id] ?? rule.owner
             guard SoftwareCleanupApp.isVisible(id: id, name: name) else { continue }
-            apps[id] = SoftwareCleanupApp(id: id, name: name)
+            ruleNames[id] = name
+            if rule.kind == .cache || rule.kind == .log {
+                ruleLocations[id, default: []].append(SoftwareDataLocation(url: rule.root, kind: rule.kind == .cache ? .cache : .log))
+            }
         }
-        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: StorageCleanupService.baiduBundleID) != nil {
-            apps[StorageCleanupService.baiduBundleID] = SoftwareCleanupApp(id: StorageCleanupService.baiduBundleID, name: L("software.baidu", "百度网盘"))
+        for (id, name) in ruleNames {
+            let roots = (ruleLocations[id] ?? []).sorted { $0.id < $1.id }
+            catalog[id] = SoftwareDataApp(id: id, name: name, locations: roots)
         }
-        // Keep an already selected source visible even if its last cache was removed.
+        let baidu = StorageCleanupService.baiduBundleID
+        if catalog[baidu] == nil, applicationRoots == nil, NSWorkspace.shared.urlForApplication(withBundleIdentifier: baidu) != nil {
+            catalog[baidu] = SoftwareDataApp(id: baidu, name: L("software.baidu", "百度网盘"), locations: [])
+        }
+        return catalog
+    }
+
+    func prepareSoftwarePage() {
+        guard softwareMode else { return }
+        if !softwarePageActive {
+            softwarePageActive = true
+            refreshSoftwareChoices()
+        }
+        prepareSelectedSoftware()
+    }
+
+    func restoreSoftwareSelection(_ id: String) {
+        if softwareChoices.contains(where: { $0.id == id }) {
+            selectSoftware(id)
+        } else if softwareCatalog == nil {
+            pendingSoftwareID = id
+        } else {
+            selectSoftware("wechat")
+        }
+    }
+
+    func refreshSoftwareChoices() {
+        guard softwareMode, !isCleaning, !isDiscoveringSoftware else { return }
+        let home = home, roots = applicationRoots, downloads = downloadFolder
+        analysis.beginDiscovery()
+        isDiscoveringSoftware = true
+        discoveryTask = Task { [weak self] in
+            let worker = Task.detached(priority: .utility) {
+                let installed = SoftwareDataService.discover(home: home, applicationRoots: roots, includeAllInstalled: true, cancelled: { Task.isCancelled })
+                return (installed, Self.cleanupCatalog(installed: installed, home: home, downloadFolder: downloads, applicationRoots: roots))
+            }
+            let (installed, catalog) = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, !Task.isCancelled else { return }
+            self.analysis.analyze(installed, home: home)
+            self.applySoftwareCatalog(catalog)
+            self.isDiscoveringSoftware = false
+            self.discoveryTask = nil
+        }
+    }
+
+    private func applySoftwareCatalog(_ catalog: [String: SoftwareDataApp]) {
+        softwareCatalog = catalog
+        var apps: [String: SoftwareCleanupApp] = [:]
+        for app in catalog.values where !app.id.hasPrefix("com.tencent.xinwechat") && !app.id.hasPrefix("com.tencent.wechat") {
+            guard SoftwareCleanupApp.isVisible(id: app.id, name: app.name) else { continue }
+            apps[app.id] = SoftwareCleanupApp(id: app.id, name: app.name)
+        }
+        // Keep the selection stable if its last data directory disappears during refresh.
         if selectedSoftwareID != "wechat", apps[selectedSoftwareID] == nil,
            let selected = softwareChoices.first(where: { $0.id == selectedSoftwareID }),
            SoftwareCleanupApp.isVisible(id: selected.id, name: selected.name) { apps[selectedSoftwareID] = selected }
         softwareChoices = [SoftwareCleanupApp(id: "wechat", name: "WeChat")] + apps.values.sorted {
             $0.name == $1.name ? $0.id < $1.id : $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
+        if let requested = pendingSoftwareID {
+            selectSoftware(apps[requested] == nil ? "wechat" : requested)
+            prepareSelectedSoftware()
+        }
+        measureSelectedLocations()
     }
+
+    func prepareSelectedSoftware() {
+        guard softwareMode, selectedSoftwareID != "wechat", !isBaidu, !isRestoringSoftware, !isCleaning else { return }
+        if showsQQReceivedFiles {
+            if !hasScannedQQReceivedFiles && !isScanningQQReceivedFiles { refreshQQReceivedFiles() }
+        } else if !hasScanned && !isScanning { scan() }
+        if !isDiscoveringSoftware, softwareDataUsage.isEmpty, !isMeasuringSoftwareData { measureSelectedLocations() }
+    }
+
+    func refreshSelectedSoftware() {
+        guard softwareMode, !isCleaning else { return }
+        softwareDataScanIncomplete = false
+        refreshSoftwareChoices()
+        if showsQQReceivedFiles { refreshQQReceivedFiles() }
+        else if selectedSoftwareID != "wechat", !isScanning { scan() }
+    }
+
+    func setShowsQQReceivedFiles(_ value: Bool) {
+        guard isQQ, !isCleaning, qqInboxSelected != value else { return }
+        discardPendingTrash()
+        qqInboxSelected = value
+        if value { stopCandidateScanForNavigation() }
+        else { stopQQScan() }
+        prepareSelectedSoftware()
+    }
+
+    func refreshQQReceivedFiles() {
+        guard showsQQReceivedFiles else { return }
+        qqScanTask?.cancel()
+        let home = home, folder = qqReceivedCustomFolder
+        let containers = softwareCatalog?[selectedSoftwareID]?.locations.filter { $0.kind == .container }.map(\.url) ?? []
+        isScanningQQReceivedFiles = true
+        qqScanTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) {
+                QQReceivedFilesService.scan(home: home, containerData: containers, customFolder: folder, cancelled: { Task.isCancelled })
+            }
+            let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, !Task.isCancelled else { return }
+            self.qqReceivedFiles = result
+            self.hasScannedQQReceivedFiles = true
+            self.isScanningQQReceivedFiles = false
+            self.qqScanTask = nil
+        }
+    }
+
+    @discardableResult
+    func chooseQQReceivedFolder(_ url: URL) -> Bool {
+        guard showsQQReceivedFiles, QQReceivedFilesService.isValidCustomFolder(url, home: home) else { return false }
+        qqReceivedCustomFolder = url.standardizedFileURL
+        defaults.set(qqReceivedCustomFolder?.path, forKey: Self.qqFolderKey)
+        refreshQQReceivedFiles()
+        return true
+    }
+
+    func resetQQReceivedFolder() {
+        guard showsQQReceivedFiles, qqReceivedCustomFolder != nil else { return }
+        qqReceivedCustomFolder = nil
+        defaults.removeObject(forKey: Self.qqFolderKey)
+        refreshQQReceivedFiles()
+    }
+
+    private func stopQQScan() {
+        guard isScanningQQReceivedFiles else { return }
+        qqScanTask?.cancel()
+        qqScanTask = nil
+        isScanningQQReceivedFiles = false
+        hasScannedQQReceivedFiles = false
+    }
+
+    private func measureSelectedLocations() {
+        guard selectedSoftwareID != "wechat", !isBaidu else { return }
+        measurementTask?.cancel()
+        let locations = softwareCatalog?[selectedSoftwareID]?.locations ?? []
+        softwareDataLocations = locations
+        softwareDataUsage = []
+        isMeasuringSoftwareData = !locations.isEmpty && !softwareDataScanIncomplete
+        guard isMeasuringSoftwareData else { measurementTask = nil; return }
+        measurementTask = Task { [weak self] in
+            let worker = Task.detached(priority: .utility) {
+                SoftwareDataService.measure(locations, cancelled: { Task.isCancelled })
+            }
+            let usage = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, !Task.isCancelled else { return }
+            self.softwareDataUsage = usage
+            self.isMeasuringSoftwareData = false
+            self.measurementTask = nil
+        }
+    }
+
+    func leaveSoftwarePage() {
+        softwarePageActive = false
+        analysis.cancel()
+        stopQQScan()
+        guard isDiscoveringSoftware || isMeasuringSoftwareData || isScanning || softwareDataScanIncomplete else { return }
+        discoveryTask?.cancel()
+        discoveryTask = nil
+        isDiscoveringSoftware = false
+        if isMeasuringSoftwareData { stopMeasurement() }
+        softwareDataScanIncomplete = false
+        stopCandidateScanForNavigation()
+    }
+
+    private func stopCandidateScanForNavigation() {
+        guard isScanning else { return }
+        task?.cancel(); task = nil; generation = UUID()
+        isScanning = false; hasScanned = false; scanNeedsRefresh = true
+        discardPendingTrash()
+    }
+
+    private func stopMeasurement() {
+        measurementTask?.cancel()
+        measurementTask = nil
+        isMeasuringSoftwareData = false
+    }
+
+    func cancelSoftwareDataMeasurement() {
+        stopMeasurement()
+        softwareDataScanIncomplete = true
+    }
+
     @discardableResult
     func selectSoftware(_ id: String) -> Bool {
         guard softwareMode, !isCleaning, softwareChoices.contains(where: { $0.id == id }) else { return false }
+        pendingSoftwareID = nil
         guard id != selectedSoftwareID else { return true }
+        stopQQScan()
+        qqReceivedFiles = QQReceivedFilesResult(); hasScannedQQReceivedFiles = false
+        qqInboxSelected = true; qqReceivedSearch = ""
         task?.cancel(); task = nil; generation = UUID(); isScanning = false
+        stopMeasurement()
+        softwareDataUsage = []; softwareDataLocations = []; softwareDataScanIncomplete = false
         selectedSoftwareID = id
         result = StorageCleanupScanResult(); display = Display(); progress = StorageCleanupProgress()
         selection = []; pendingFiles = []; confirmsTrash = false; configurationAtScan = nil
@@ -178,6 +448,7 @@ final class StorageCleanupModel: ObservableObject {
     var totalBytes: Int64 { result.files.reduce(0) { $0 + $1.size } }
     private func sourceOwner(for file: StorageCleanupFile) -> String {
         guard let id = file.rule.bundleID else { return file.rule.owner }
+        if softwareMode && id.lowercased() == selectedSoftwareID { return softwareTitle }
         let language = Localization.languageCode
         if sourceLanguage != language { sourceNames = [:]; sourceLanguage = language }
         let key = id + "\n" + file.rule.owner
@@ -233,7 +504,7 @@ final class StorageCleanupModel: ObservableObject {
                           kindBytes: kindBytes, kindCounts: kindCounts)
     }
     func selectAll() {
-        guard !scanNeedsRefresh else { return }
+        guard !scanNeedsRefresh, !showsQQReceivedFiles else { return }
         selection = Set(display.filtered.map(\.id))
     }
     private func invalidateScanSettings() {
@@ -286,10 +557,13 @@ final class StorageCleanupModel: ObservableObject {
     }
     func cancel() {
         if isCleaning { isStoppingCleanup = true }
+        if isMeasuringSoftwareData || (isDiscoveringSoftware && selectedSoftwareID != "wechat" && !isBaidu) {
+            cancelSoftwareDataMeasurement()
+        }
         task?.cancel()
     }
     func scan() {
-        guard !busy else { return }
+        guard !busy, !showsQQReceivedFiles else { return }
         let id = UUID(); generation = id
         let config = configuration; configurationAtScan = config
         let running = StorageCleanupService.runningBundleIDs()
@@ -309,7 +583,7 @@ final class StorageCleanupModel: ObservableObject {
         }
     }
     func requestTrash(_ ids: Set<String>? = nil) {
-        guard !busy, !scanNeedsRefresh else { return }
+        guard !busy, !scanNeedsRefresh, !showsQQReceivedFiles else { return }
         if let ids { selection = ids }
         pendingFiles = selectedFiles
         confirmsTrash = !pendingFiles.isEmpty
@@ -330,7 +604,7 @@ final class StorageCleanupModel: ObservableObject {
             + (omitted == 0 ? "" : "\n" + L("cleanup.failuresOmitted", "另有 %d 项跳过或失败，未在此列出。", omitted))
     }
     func clean() {
-        guard !busy, !scanNeedsRefresh, !FileOperationHistory.shared.isBusy, !pendingFiles.isEmpty, var config = configurationAtScan else { return }
+        guard !busy, !showsQQReceivedFiles, !scanNeedsRefresh, !FileOperationHistory.shared.isBusy, !pendingFiles.isEmpty, var config = configurationAtScan else { return }
         let files = pendingFiles; pendingFiles = []
         let previousResult = result
         // The confirmed scan fixes the eligibility settings; the current ignore
@@ -366,6 +640,7 @@ final class StorageCleanupModel: ObservableObject {
             if let data = try? JSONEncoder().encode(self.history) { self.defaults.set(data, forKey: Self.historyKey) }
             self.message = Self.outcomeMessage(outcome)
             self.isCleaning = false; self.isStoppingCleanup = false; self.task = nil
+            if self.softwareMode && !outcome.removed.isEmpty { self.refreshSoftwareChoices() }
             TabDiagnostics.shared.record("cleanup.finished", detail: "moved=\(outcome.removed.count) skipped=\(outcome.failures.count) cancelled=\(outcome.cancelled)")
         }
     }

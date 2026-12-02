@@ -218,6 +218,33 @@ final class TabManager: ObservableObject {
         return tab
     }
 
+    func openWorkspace(_ pair: SavedPanePair) -> (WinFileTab, WinFileTab)? {
+        guard pair.first.available, pair.second.available else { return nil }
+        func open(_ directory: WorkflowDirectory, excluding: UUID? = nil) -> WinFileTab {
+            if let existing = tabs.first(where: {
+                guard $0.id != excluding, case .folder(let url) = $0.model.selection else { return false }
+                return url.isFileURL && url.standardizedFileURL.resolvingSymlinksInPath().path == directory.path
+            }) { return existing }
+            return newTab(startDirectory: directory.url, activate: false)
+        }
+        let left = open(pair.first), right = open(pair.second, excluding: left.id)
+        select(pair.focusSecond ? right : left)
+        return (left, right)
+    }
+
+    func openWeChatFiles(from model: BrowserModel) {
+        if let existing = tabs.first(where: { $0.model.isWeChatAttachmentsView }) {
+            select(existing)
+            return
+        }
+        model.selectCleanupSoftware("wechat")
+        if !model.weChatCleanup.hasScanned {
+            model.weChatCleanup.source = "attachment"
+            model.weChatCleanup.waitsForAttachmentScan = true
+        }
+        model.navigate(to: .weChatCleanup)
+    }
+
     /// 复制某个页签（打开它当前所在目录）
     @discardableResult
     func duplicate(_ tab: WinFileTab) -> WinFileTab {

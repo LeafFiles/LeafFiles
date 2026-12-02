@@ -14,6 +14,7 @@ struct FileScanReport {
     var items: [FileItem] = []
     var searchRoot: URL?
     var excerpts: [String: String] = [:]
+    var imageTextMatches = Set<String>()
     var limitReached = false
     var depthLimited = false
     var visitLimitReached = false
@@ -181,17 +182,29 @@ enum FileSystemService {
     static func searchReport(under root: URL, matching text: String, limit: Int = 400,
                              entryLimit: Int = 100_000, showHidden: Bool = false,
                              criteria: FileSearchCriteria = FileSearchCriteria(),
-                             recursive: Bool = true, includeText: Bool = false,
+                             recursive: Bool = true, includeText: Bool = false, includeImageText: Bool = false,
+                             imageIndex: ImageTextIndex = .shared,
                              progress: (Int) -> Void = { _ in },
                              cancelled: () -> Bool = { false }) -> FileScanReport {
         guard (!text.isEmpty || criteria.isActive), criteria.isValid else { return FileScanReport() }
         var excerpts: [String: String] = [:]
+        var imageMatches = Set<String>()
+        let generation = imageIndex.currentGeneration
         var readFailures = 0
         let directory = root.standardizedFileURL.resolvingSymlinksInPath()
         var report = scanFiles(under: [directory], depth: recursive ? Int.max : 0, limit: limit, entryLimit: entryLimit,
                          showHidden: showHidden, cancelled: cancelled, progress: progress) { item in
             guard criteria.matches(item) else { return false }
             if text.isEmpty || item.name.localizedCaseInsensitiveContains(text) { return true }
+            if includeImageText, item.category == .image {
+                do {
+                    guard let recognized = try imageIndex.text(for: item.url, generation: generation, cancelled: cancelled),
+                          let excerpt = EditableTextFile.matchingExcerpt(in: recognized, query: text) else { return false }
+                    excerpts[item.id] = excerpt
+                    imageMatches.insert(item.id)
+                    return true
+                } catch { readFailures += 1; return false }
+            }
             guard includeText, !item.isContainer, (item.size ?? 0) <= EditableTextFile.sizeLimit,
                   EditableTextFile.supports(item.url) else { return false }
             do {
@@ -205,6 +218,7 @@ enum FileSystemService {
                 return false
             }
         }
+        report.imageTextMatches = imageMatches.intersection(report.items.map(\.id))
         report.searchRoot = directory
         report.inaccessibleCount += readFailures
         if !excerpts.isEmpty {

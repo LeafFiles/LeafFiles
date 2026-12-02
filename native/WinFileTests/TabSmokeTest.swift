@@ -1,6 +1,8 @@
 // 页签切换冒烟测试（真实运行环境）
 // 创建多个页签、切换、并读回界面上的标题与列表，确认「切换生效且内容正确」
 import AppKit
+import Carbon
+import Quartz
 import Combine
 import Foundation
 import SwiftUI
@@ -122,8 +124,177 @@ enum TabSmokeTest {
         await press(120, characters: "\u{f705}", modifiers: .function)
         check("回车设为打开时，F2 可以重命名", window.attachedSheet != nil && isShowing(directory))
         if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+        // Use the actual browser window and sheet responder chain.
+        let documentRoot = directory.resolvingSymlinksInPath().appendingPathComponent("Documents", isDirectory: true)
+        var groups: [URL] = []
+        do {
+            let sample = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+            for group in ["Alpha", "Beta", "Gamma"] {
+                let subfolder = documentRoot.appendingPathComponent(group, isDirectory: true)
+                groups.append(subfolder)
+                try fm.createDirectory(at: subfolder, withIntermediateDirectories: true)
+                for index in 1...5 {
+                    sample.string = "\(group) \(index)"
+                    try sample.dataWithPDF(inside: sample.bounds).write(to: subfolder.appendingPathComponent("\(index).pdf"))
+                }
+            }
+        } catch { check("创建嵌套 PDF 样本", false); return false }
+        model.selectFolder(documentRoot)
+        model.documentTreeRoot = documentRoot
+        model.expandedDocumentFolders = Set(groups)
+        model.selectedDocument = groups[1].appendingPathComponent("2.pdf")
+        func previewURL(_ view: NSView?) -> URL? {
+            guard let view else { return nil }
+            if let preview = view as? QLPreviewView { return preview.previewItem?.previewItemURL }
+            for child in view.subviews { if let url = previewURL(child) { return url } }
+            return nil
+        }
+        func containsSearchControls(_ view: NSView) -> Bool {
+            func contains(_ view: NSView, _ type: NSView.Type) -> Bool {
+                view.isKind(of: type) || view.subviews.contains { contains($0, type) }
+            }
+            return contains(view, NSTextField.self) && contains(view, NSTableView.self)
+        }
+        func previewMatches(_ expected: URL) -> Bool {
+            previewURL(window.attachedSheet?.contentView)?.standardizedFileURL.path == expected.standardizedFileURL.path
+        }
+        await pump(0.3)
+        NotificationCenter.default.post(name: .winFileBrowseDocuments, object: manager)
+        await pump(1)
+        check("文档树在右侧预览第二组中的同名 PDF", previewMatches(groups[1].appendingPathComponent("2.pdf")))
+        var matched = true
+        for index in 0..<10 {
+            let down = index.isMultiple(of: 2)
+            await press(down ? 125 : 126, characters: down ? "\u{f701}" : "\u{f700}", modifiers: .numericPad)
+            matched = matched && previewMatches(groups[1].appendingPathComponent(down ? "3.pdf" : "2.pdf"))
+        }
+        check("方向键连续切换十次，右侧始终预览对应文档", matched)
+        await press(53, characters: "\u{1b}")
+        NotificationCenter.default.post(name: .winFileBrowseDocuments, object: manager)
+        await pump(0.6)
+        check("关闭再打开文档浏览后保留展开分支与选中的 PDF", previewMatches(groups[1].appendingPathComponent("2.pdf")))
+        if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+
+        let hotkey = GlobalFileSearch.shared
+        let shortcutKeys = ["GlobalFileSearch.enabled", "GlobalFileSearch.shortcut"]
+        let oldPreferences = shortcutKeys.map { defaults.object(forKey: $0) }
+        defer {
+            hotkey.setEnabled(false)
+            for (key, value) in zip(shortcutKeys, oldPreferences) { defaults.set(value, forKey: key) }
+        }
+        let testKey = GlobalFileSearch.Shortcut(keyCode: UInt32(kVK_F18), modifiers: UInt32(controlKey | optionKey | shiftKey), label: "⌃⌥⇧F18")
+        hotkey.register(testKey)
+        check("全局搜索快捷键可注册", hotkey.enabled && hotkey.error == nil)
+        if hotkey.enabled {
+            let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+            finder?.activate(options: [.activateIgnoringOtherApps])
+            await pump(0.4)
+            let testingExternalFocus = finder?.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier && finder != nil
+            var event: EventRef?
+            var id = EventHotKeyID(signature: 0x4C465351, id: 1)
+            if CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event) == noErr, let event {
+                SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                  MemoryLayout.size(ofValue: id), &id)
+                SendEventToEventTarget(event, GetApplicationEventTarget())
+            }
+            await pump(0.7)
+            check("系统热键事件在当前窗口打开已有搜索面板", window.attachedSheet?.contentView.map(containsSearchControls) == true)
+            if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+            if testingExternalFocus {
+                await pump(0.4)
+                if finder?.isActive != true {
+                    lines.append("Focus after dismissal: \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-"), sheet still visible: \(window.attachedSheet != nil)")
+                }
+                check("取消全局搜索后回到原前台应用", window.attachedSheet == nil && finder?.isActive == true)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            hotkey.setEnabled(false)
+            var ref: EventHotKeyRef?
+            let reserved = RegisterEventHotKey(testKey.keyCode, testKey.modifiers, EventHotKeyID(signature: 0x54455354, id: 99),
+                                              GetApplicationEventTarget(), 0, &ref)
+            check("关闭全局搜索后释放组合键", reserved == noErr)
+            if let ref {
+                hotkey.register(testKey)
+                check("快捷键冲突时给出反馈", hotkey.error != nil && !hotkey.enabled)
+                UnregisterEventHotKey(ref)
+            }
+        }
+        check("实际比较窗口选中差异、预览、补拷并显示传输结果", await testComparisonSheet(in: directory))
         return passed
     }
+
+/// Exercise selection, preview, submission and results using actual window mouse events.
+    private static func testComparisonSheet(in directory: URL) async -> Bool {
+        let fm = FileManager.default
+        let a = directory.appendingPathComponent("Delivery Source"), b = directory.appendingPathComponent("Delivery Target")
+        do {
+            try fm.createDirectory(at: a, withIntermediateDirectories: true)
+            try fm.createDirectory(at: b, withIntermediateDirectories: true)
+            try Data("delivery".utf8).write(to: a.appendingPathComponent("asset.txt"))
+        } catch { return false }
+        guard let left = WorkflowDirectory(a), let right = WorkflowDirectory(b) else { return false }
+        let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 820, height: 560),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ComparisonSheet(left: left, right: right))
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+
+func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
+            guard let view else { return [] }
+            return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { descendants(type, under: $0) }
+        }
+        // SwiftUI hosts labels separately from NSButton.title. Pick the trailing
+        // footer button by its visible position in window coordinates.
+        func trailingFooterButton(in target: NSWindow) -> NSButton? {
+            let buttons = descendants(NSButton.self, under: target.contentView).filter { !$0.isHiddenOrHasHiddenAncestor }
+            let bottom = buttons.map { $0.convert($0.bounds, to: nil).midY }.min() ?? 0
+            return buttons.filter { abs($0.convert($0.bounds, to: nil).midY - bottom) <= 3 }
+                .max { $0.convert($0.bounds, to: nil).midX < $1.convert($1.bounds, to: nil).midX }
+        }
+        func click(_ button: NSButton) async {
+            guard let target = button.window else { return }
+            let rect = button.convert(button.bounds, to: nil)
+            let point = NSPoint(x: rect.midX, y: rect.midY)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: target.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                    NSApp.postEvent(event, atStart: false)
+                }
+            }
+            await pump(0.35)
+        }
+        var selected = false
+        for _ in 0..<30 {
+            await pump(0.08)
+            if let table = descendants(NSTableView.self, under: window.contentView).first,
+               let checkbox = descendants(NSButton.self, under: table).first(where: { $0.isEnabled }) {
+                await click(checkbox)
+                selected = true
+                break
+            }
+        }
+        await pump(0.2)
+        guard selected, let preview = trailingFooterButton(in: window), preview.isEnabled else { return false }
+        await click(preview)
+        await pump(0.4)
+        guard let sheet = window.attachedSheet, let copy = trailingFooterButton(in: sheet), copy.isEnabled,
+              !fm.fileExists(atPath: b.appendingPathComponent("asset.txt").path) else { return false }
+        await click(copy)
+        for _ in 0..<30 {
+            await pump(0.1)
+            if let outcome = LocalTransferCenter.shared.jobs.last?.outcome, outcome.completed.count == 1,
+               let view = window.attachedSheet?.contentView,
+               descendants(NSTextField.self, under: view).contains(where: { $0.stringValue == right.path }) {
+                return (try? Data(contentsOf: b.appendingPathComponent("asset.txt"))) == Data("delivery".utf8)
+            }
+        }
+        return false
+    }
+
 
     /// Exercise the generated SwiftUI/AppKit menu, not only a synthetic NSMenu.
     static func runNativeMenus(to path: String) async -> Bool {
@@ -165,24 +336,49 @@ enum TabSmokeTest {
         let root = fm.temporaryDirectory.appendingPathComponent("leaffiles-scroll-perf-\(UUID().uuidString)")
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
-        let zip = Data([0x50, 0x4b, 0x05, 0x06] + Array(repeating: UInt8(0), count: 18))
-        for index in 0..<1200 { try? zip.write(to: root.appendingPathComponent(String(format: "Archive-%04d.zip", index))) }
+        let photos = CommandLine.arguments.contains("--photo-cover-sample")
+        let enableCovers = photos && CommandLine.arguments.contains("--enable-covers")
         let engine = FSEngine()
         engine.restrictScopeForTesting([root])
-        let model = BrowserModel(engine: engine, startDirectory: root)
-        model.layout = .icons
-        model.navigate(to: .category(.archive))
-        for _ in 0..<200 {
-            if !model.isLoadingCategory { break }
-            await pump(0.02)
+        let model: BrowserModel
+        if photos {
+            guard let image = NSImage(named: NSImage.applicationIconName)?.tiffRepresentation,
+                  let jpeg = NSBitmapImageRep(data: image)?.representation(using: .jpeg, properties: [:]) else { return false }
+            do {
+                for i in 0..<240 {
+                    let folder = root.appendingPathComponent(String(format: "Album-%03d", i))
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+                    try jpeg.write(to: folder.appendingPathComponent("cover.jpg"))
+                }
+            } catch { return false }
+            model = BrowserModel(engine: engine, startDirectory: root)
+            model.layout = .cards
+            for _ in 0..<200 {
+                if !model.isBusy { break }
+                await pump(0.02)
+            }
+            guard model.displayedItems.count == 240 else { return false }
+            if enableCovers { model.toggleFolderCovers() }
+        } else {
+            let zip = Data([0x50, 0x4b, 0x05, 0x06] + Array(repeating: UInt8(0), count: 18))
+            for index in 0..<1200 { try? zip.write(to: root.appendingPathComponent(String(format: "Archive-%04d.zip", index))) }
+            model = BrowserModel(engine: engine, startDirectory: root)
+            model.layout = .icons
+            model.navigate(to: .category(.archive))
+            for _ in 0..<200 {
+                if !model.isLoadingCategory { break }
+                await pump(0.02)
+            }
+            model.expandScan()
+            for _ in 0..<200 {
+                if !model.isLoadingCategory { break }
+                await pump(0.02)
+            }
+            guard model.displayedItems.count == 1200 else { return false }
         }
-        model.expandScan()
-        for _ in 0..<200 {
-            if !model.isLoadingCategory { break }
-            await pump(0.02)
-        }
-        guard model.displayedItems.count == 1200 else { return false }
-        let view = NSHostingView(rootView: FileIconGridView(engine: engine, model: model, dialog: .constant(nil)))
+        defer { if enableCovers && model.showsFolderCovers { model.toggleFolderCovers() } }
+        let firstLayoutStart = ProcessInfo.processInfo.systemUptime
+        let view = NSHostingView(rootView: FileIconGridView(style: photos ? .cards : .icons, engine: engine, model: model, dialog: .constant(nil)))
         let window = NSWindow(contentRect: NSRect(x: 30, y: 40, width: 1500, height: 820),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -190,6 +386,9 @@ enum TabSmokeTest {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         defer { window.close() }
+        view.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let firstLayoutMS = (ProcessInfo.processInfo.systemUptime - firstLayoutStart) * 1000
         await pump(1)
         guard let scroll = EmptyAreaContextMenu.InstallerView.firstScrollView(in: view) else { return false }
         func summary(_ values: [Double]) -> [String: Any] {
@@ -231,6 +430,7 @@ enum TabSmokeTest {
             }
         }
         let report: [String: Any] = ["note": "Main-thread scheduling/layout under a paced 60 Hz workload, not display FPS",
+            "initial_window_layout_ms": firstLayoutMS, "photo_covers": enableCovers,
             "items": model.displayedItems.count, "width": 1500, "height": 820, "runs": runs]
         guard JSONSerialization.isValidJSONObject(report),
               let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) else { return false }
@@ -340,7 +540,7 @@ enum TabSmokeTest {
         check("主页页签已渲染内容", !homePixels.isEmpty, "\(homePixels.count) 采样点")
 
         // 页签 2：新建后切到「此电脑」（内容与主页明显不同）
-        NotificationCenter.default.post(name: .winFileNewTab, object: nil)
+        NotificationCenter.default.post(name: .winFileNewTab, object: MainView.currentTabManager)
         await pump(1.2)
         let secondPixels = capturePixels()
         let homeVsSecond = pixelDifference(homePixels, secondPixels)
@@ -685,8 +885,11 @@ enum TabSmokeTest {
 
         if let kind = hitKind {
             lines.append("主页点击命中磁贴后内容区: \(kind)")
-            check("主页点击后内容区立即切换（无需切页签）",
-                  kind.hasPrefix("details") || kind.hasPrefix("icons"), kind)
+            let active = manager.activeModel
+            let openedDirectory = active.currentDirectory != nil &&
+                (kind.hasPrefix("details") || kind.hasPrefix("icons") || kind.hasPrefix("cards"))
+            let openedWeChatFiles = active.isWeChatAttachmentsView && kind == "wechatCleanup"
+            check("主页点击后内容区立即切换（无需切页签）", openedDirectory || openedWeChatFiles, kind)
         } else {
             lines.append("尝试位置: \(tried.joined(separator: " "))")
             lines.append("  主页磁贴点击: 未命中（离屏窗口不实例化网格，仅记录）")
@@ -696,7 +899,7 @@ enum TabSmokeTest {
         if let m = bridge.tabManager {
             let beforeCount = m.count
             let beforeID = m.activeTab.id
-            NotificationCenter.default.post(name: .winFileNewTab, object: nil)
+            NotificationCenter.default.post(name: .winFileNewTab, object: m)
             await pump(1.2)
             let newID = m.activeTab.id
             lines.append("新建页签: \(beforeCount) → \(m.count) 个；活动 \(beforeID.uuidString.prefix(4)) → \(newID.uuidString.prefix(4))")
@@ -868,7 +1071,7 @@ enum TabSmokeTest {
 
         // 关闭页签
         let beforeClose = capturePixels()
-        NotificationCenter.default.post(name: .winFileCloseTab, object: nil)
+        NotificationCenter.default.post(name: .winFileCloseTab, object: MainView.currentTabManager)
         await pump(1.2)
         let afterClose = capturePixels()
         lines.append("关闭页签：像素差异 \(pixelDifference(afterClose, beforeClose))")
@@ -1108,9 +1311,12 @@ enum TabSmokeTest {
         await pump(0.3)
         layoutHost.layoutSubtreeIfNeeded()
         if let scroll = EmptyAreaContextMenu.InstallerView.firstScrollView(in: layoutHost) {
+            // The category scope control remains visible when the temporary scan banner is removed.
+            let scopeHeight = rootFrame.maxY - screenFrame(scroll).maxY
+            let reclaimed = reservedTopSpace - scopeHeight
             check("扫描完成后文件区自动收回提示栏空间", singleModel.scanCompletenessMessage == nil
-                && reservedTopSpace > 16 && abs(scroll.frame.height - heightWithBanner - reservedTopSpace) <= 1
-                && abs(rootFrame.maxY - screenFrame(scroll).maxY) <= 1)
+                && scopeHeight > 0 && reclaimed > 16 && abs(scroll.frame.height - heightWithBanner - reclaimed) <= 1,
+                "扫描前 \(reservedTopSpace)，完成后范围栏 \(scopeHeight)，滚动区增加 \(scroll.frame.height - heightWithBanner)")
         } else {
             check("扫描完成后网格已挂载", false)
         }

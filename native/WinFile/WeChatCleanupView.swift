@@ -12,12 +12,12 @@ struct CleanupHubView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) { heading; Spacer(minLength: 12); sectionPicker }
                     VStack(alignment: .leading, spacing: 10) { heading; sectionPicker }
-                }.padding(.horizontal, 16).padding(.vertical, 10)
+                }.padding(.horizontal, 18).padding(.vertical, 12)
                 Divider().opacity(0.6)
                 if model.cleanupSection == .software {
                     SoftwareCleanupView(model: model, dialog: $dialog)
                 } else {
-                    StorageCleanupView(store: model.storageCleanup, model: model, nestedInHub: true)
+                    StorageCleanupView(store: model.storageCleanup, model: model)
                 }
             }.disabled(model.isCleaningStorage)
             if model.isStorageCleanupView && model.storageCleanup.isCleaning {
@@ -34,10 +34,7 @@ struct CleanupHubView: View {
     }
 
     private var heading: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "externaldrive").foregroundStyle(.secondary)
-            Text(L("cleanup.title", "空间清理")).font(.headline)
-        }.fixedSize(horizontal: true, vertical: false)
+        WorkspaceHeading(title: L("cleanup.title", "空间清理"), symbol: "internaldrive")
     }
 
     private var sectionPicker: some View {
@@ -113,37 +110,86 @@ struct SoftwareCleanupView: View {
     @ObservedObject var model: BrowserModel
     @ObservedObject var store: StorageCleanupModel
     @Binding var dialog: DialogKind?
+    @State private var showsAnalysis = false
 
     init(model: BrowserModel, dialog: Binding<DialogKind?>) {
         self.model = model; self.store = model.softwareCleanup; self._dialog = dialog
     }
 
+    private var showsAppData: Bool { store.selectedSoftwareID != "wechat" && !store.isBaidu }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Picker(L("software.select", "选择软件"), selection: Binding(
-                    get: { store.selectedSoftwareID }, set: { model.selectCleanupSoftware($0) }
-                )) {
-                    ForEach(store.softwareChoices) { Text($0.title).tag($0.id) }
-                }.labelsHidden().frame(width: 220)
-                Spacer(minLength: 8)
-                if store.selectedSoftwareID == "wechat" {
-                    Button { store.refreshSoftwareChoices() } label: { Image(systemName: "arrow.clockwise") }
-                        .help(L("software.refresh", "刷新软件列表"))
-                        .accessibilityLabel(L("software.refresh", "刷新软件列表"))
-                        .disabled(store.busy)
-                }
-            }
-            .disabled(model.weChatCleanup.isCleaning || store.isCleaning)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            Divider()
-            if store.selectedSoftwareID == "wechat" {
-                WeChatCleanupView(model: model, dialog: $dialog)
+            if store.isRestoringSoftware {
+                ProgressView(L("software.finding", "正在查找软件…"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                StorageCleanupView(store: store, model: model, nestedInHub: true)
+                HStack(spacing: 12) {
+                    Picker(L("software.select", "选择软件"), selection: Binding(
+                        get: { store.selectedSoftwareID }, set: { model.selectCleanupSoftware($0) }
+                    )) {
+                        ForEach(store.softwareChoices) { Text($0.title).tag($0.id) }
+                    }.labelsHidden().frame(maxWidth: 220)
+                    if store.isQQ {
+                        Picker(L("qq.view", "QQ 文件类别"), selection: Binding(
+                            get: { store.showsQQReceivedFiles }, set: { store.setShowsQQReceivedFiles($0) }
+                        )) {
+                            Text(L("qq.received", "接收文件")).tag(true)
+                            Text(L("qq.cleanup", "缓存与日志")).tag(false)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    Spacer(minLength: 8)
+                    SoftwareAnalysisButton(analysis: store.analysis) { showsAnalysis = true }
+                    if store.isDiscoveringSoftware {
+                        ProgressView().controlSize(.small)
+                            .help(L("software.finding", "正在查找软件…"))
+                            .accessibilityLabel(L("software.finding", "正在查找软件…"))
+                    }
+                    if !store.isBaidu && !(store.isQQ && store.showsQQReceivedFiles) {
+                        let refreshTitle = showsAppData ? L("software.refreshData", "重新扫描软件数据") : L("software.refresh", "刷新软件列表")
+                        Button {
+                            if showsAppData { store.refreshSelectedSoftware() }
+                            else { store.refreshSoftwareChoices() }
+                        } label: { Image(systemName: "arrow.clockwise") }
+                            .help(refreshTitle).accessibilityLabel(refreshTitle)
+                            .disabled(store.busy || store.isDiscoveringSoftware || store.isMeasuringSoftwareData)
+                    }
+                }
+                .disabled(model.weChatCleanup.isCleaning || store.isCleaning)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                if showsAppData {
+                    SoftwareDataOverview(store: store) { url in
+                        if let manager = model.tabManager { manager.newTab(startDirectory: url) }
+                        else { model.selectFolder(url) }
+                    }
+                    .id(store.selectedSoftwareID)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                }
+                Divider()
+                if store.selectedSoftwareID == "wechat" {
+                    WeChatCleanupView(model: model, dialog: $dialog)
+                } else if store.isQQ && store.showsQQReceivedFiles {
+                    QQReceivedFilesView(store: store, model: model)
+                } else {
+                    StorageCleanupView(store: store, model: model)
+                }
             }
         }
         .background(InterfaceStyle.canvas)
+        .onAppear { store.prepareSoftwarePage() }
+        .sheet(isPresented: $showsAnalysis) {
+            AllSoftwareAnalysisView(analysis: store.analysis, rescan: store.refreshSoftwareChoices, openFolder: { url in
+                showsAnalysis = false
+                DispatchQueue.main.async {
+                    if let manager = model.tabManager { manager.newTab(startDirectory: url) }
+                    else { model.selectFolder(url) }
+                }
+            }, locateFile: { url in
+                showsAnalysis = false
+                DispatchQueue.main.async { model.openContainingFolder(of: url) }
+            })
+        }
     }
 }
 
@@ -206,7 +252,7 @@ struct WeChatCleanupView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(InterfaceStyle.canvas)
-        .onAppear { if !store.hasScanned { store.scan() } }
+        .onAppear { if !store.hasScanned && !store.waitsForAttachmentScan { store.scan() } }
         .sheet(isPresented: $showFolderPicker) {
             FolderPickerSheet(title: L("wechat.choose", "选择微信文件夹…"), onSelect: store.addFolder)
         }
@@ -243,15 +289,20 @@ struct WeChatCleanupView: View {
     }
 
     private var usageSummary: some View {
-        HStack(spacing: 12) {
-            Label(L("wechat.usage.compact", "附件 %d 项 · %@", store.isScanning ? store.scanProgress.files : store.result.files.count,
-                    FileItem.formatSize(store.isScanning ? store.scanProgress.bytes : store.totalSize)), systemImage: "bubble.left.and.bubble.right")
-            if !store.activeFilters.isEmpty {
-                Text(L("wechat.usage.filtered", "当前筛选") + "  " + L("cleanup.resultCount", "%d 项 / %@", store.matchingCount, FileItem.formatSize(store.matchingSize)))
-            }
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(L("wechat.usage.total", "全部附件")).font(.callout.weight(.medium)).foregroundStyle(WorkspaceAppearance.ink)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(store.isScanning || store.hasScanned ? FileItem.formatSize(store.isScanning ? store.scanProgress.bytes : store.totalSize) : "—")
+                    .font(.system(size: 27, weight: .semibold, design: .rounded))
+                if !store.activeFilters.isEmpty {
+                    Text(L("wechat.usage.filtered", "当前筛选") + "  " + L("cleanup.resultCount", "%d 项 / %@", store.matchingCount, FileItem.formatSize(store.matchingSize)))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if store.isScanning || store.hasScanned {
+                    Text(L("shelf.items", "%d 项", store.isScanning ? store.scanProgress.files : store.result.files.count))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }.monospacedDigit()
         }
-        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
     }
 
     private var usageAnalysis: some View {
@@ -281,9 +332,21 @@ struct WeChatCleanupView: View {
 
     private var header: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { usageSummary; scanActions }
+            HStack(spacing: 12) { usageSummary; Spacer(minLength: 8); scanActions }
             VStack(alignment: .leading, spacing: 8) { usageSummary; scanActions }
         }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(WorkspaceAppearance.ink.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var attachmentEmptyTitle: String {
+        if store.isScanning { return L("wechat.scanning", "正在扫描微信附件…") }
+        if !store.hasScanned { return L("wechat.startHint", "扫描后可浏览本机已下载的微信附件") }
+        if store.result.files.isEmpty {
+            return store.result.inaccessible.isEmpty ? L("wechat.noDownloads", "尚未找到已下载的附件")
+                : L("wechat.noAccess", "部分微信目录无法读取，请查看扫描详情")
+        }
+        return L("wechat.noMatch", "没有符合筛选条件的文件。")
     }
 
     private var scanActions: some View {
@@ -295,8 +358,8 @@ struct WeChatCleanupView: View {
             if store.isScanning { Button(L("button.cancel", "取消")) { store.cancelScan() } }
             else {
                 Button { store.scan() } label: {
-                    Label(L("appData.rescan", "重新扫描"), systemImage: "arrow.clockwise")
-                }.buttonStyle(.borderedProminent).tint(InterfaceStyle.accent).disabled(operationInProgress)
+                    Label(store.hasScanned ? L("appData.rescan", "重新扫描") : L("wechat.startScan", "扫描微信附件"), systemImage: "arrow.clockwise")
+                }.buttonStyle(WorkspacePrimaryButton()).disabled(operationInProgress)
             }
         }.fixedSize(horizontal: true, vertical: false)
     }
@@ -453,8 +516,9 @@ struct WeChatCleanupView: View {
         // 数据源只给当前页（最多 200 行），避免整表重排时的超大规模 diff。
         Table(of: WeChatFile.self, selection: $store.selection, sortOrder: sortOrder) {
             TableColumn(L("column.name", "名称"), value: \WeChatFile.name, comparator: .localizedStandard) { file in
-                HStack(spacing: 5) {
-                    Image(systemName: "doc").foregroundStyle(.secondary)
+                let category = FileCategory(rawValue: file.kind.rawValue) ?? .other
+                HStack(spacing: 8) {
+                    WorkspaceFileGlyph(symbol: category.symbol, color: Color(nsColor: category.tint))
                     Text(file.url.lastPathComponent).lineLimit(1).help(file.url.path)
                 }
             }.width(min: 140, ideal: 240)
@@ -473,6 +537,8 @@ struct WeChatCleanupView: View {
                 TableRow(file)
             }
         }
+        .tableStyle(.inset(alternatesRowBackgrounds: false))
+        .environment(\.defaultMinListRowHeight, 34)
         .contextMenu(forSelectionType: String.self) { ids in
             if !ids.isEmpty {
                 let _ = store.selectForContextMenu(ids)
@@ -500,8 +566,8 @@ struct WeChatCleanupView: View {
             if store.matchingCount == 0 {
                 VStack(spacing: 0) {
                     InterfaceStateView(symbol: "bubble.left.and.bubble.right",
-                        title: store.isScanning ? L("wechat.scanning", "正在扫描微信附件…") : L("wechat.noMatch", "没有符合筛选条件的文件。"),
-                        detail: store.result.files.isEmpty && !store.isScanning ? L("wechat.empty", "未发现可清理的附件。可手动选择微信数据目录；无法读取的位置请检查访问权限。") : "",
+                        title: attachmentEmptyTitle,
+                        detail: store.hasScanned && store.result.files.isEmpty && !store.isScanning ? L("wechat.empty", "未发现可清理的附件。可手动选择微信数据目录；无法读取的位置请检查访问权限。") : "",
                         loading: store.isScanning)
                     if !store.activeFilters.isEmpty && !operationInProgress {
                         Button(L("wechat.filters.reset", "重置筛选")) { store.resetFilters() }.padding(.bottom, 20)

@@ -9,9 +9,10 @@ struct NativeFileTile: NSViewRepresentable {
     let selected: Bool
     let badge: NSImage?
     var isCut: Bool = false
+    var folderCovers = false
     func makeNSView(context: Context) -> NativeFileTileView { NativeFileTileView(frame: .zero, style: style) }
     func updateNSView(_ view: NativeFileTileView, context: Context) {
-        view.configure(item: item, selected: selected, badge: badge, isCut: isCut)
+        view.configure(item: item, selected: selected, badge: badge, isCut: isCut, folderCovers: folderCovers)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeFileTileView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? style.columnPitch - 10, height: style.pitch - 10)
@@ -45,6 +46,7 @@ final class NativeFileTileView: NSView {
     private var selected = false
     private var hovering = false
     private var isCut = false
+    private var usesFolderCover = false
     private var hasBadge = false
     private var hasThumbnail = false
     private var hiddenDragSourceID: String?
@@ -87,8 +89,10 @@ final class NativeFileTileView: NSView {
     deinit { imageTask?.cancel() }
     func cancelImage() { imageTask?.cancel(); imageTask = nil }
 
-    func configure(item: FileItem, selected: Bool, badge: NSImage?, isCut: Bool = false) {
-        let changed = self.item != item
+    func configure(item: FileItem, selected: Bool, badge: NSImage?, isCut: Bool = false, folderCovers: Bool = false) {
+        let cover = folderCovers && style == .cards && item.isDirectory && !item.isBundle && !item.isSymlink
+        let changed = self.item != item || usesFolderCover != cover
+        usesFolderCover = cover
         if self.item?.id != item.id {
             hiddenDragSourceID = DragPreviewGeometry.shared.isDraggingSource(item.id) ? item.id : nil
             if hiddenDragSourceID != nil { DragPreviewGeometry.shared.registerHiddenSource(self, for: item.id) }
@@ -123,7 +127,9 @@ final class NativeFileTileView: NSView {
         imageTask = Task { @MainActor [weak self] in
             let version = "\(item.modified?.timeIntervalSince1970 ?? 0)|\(item.size ?? 0)"
             var image: NSImage?
-            if item.supportsThumbnail {
+            if cover, let source = await FolderCoverSource.shared.firstImage(in: item.url), !Task.isCancelled {
+                image = await ThumbnailService.shared.thumbnail(for: source.url, size: previewSize, version: source.version).image
+            } else if item.supportsThumbnail {
                 image = await ThumbnailService.shared.thumbnail(for: item.url, size: previewSize, version: version).image
             }
             guard !Task.isCancelled else { return }

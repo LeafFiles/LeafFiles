@@ -12,6 +12,7 @@ final class BrowserWindowCommands: ObservableObject {
     private let managers = NSMapTable<NSWindow, TabManager>.weakToWeakObjects()
     private var detachedManagers: [UUID: TabManager] = [:]
     var openNewWindow: (() -> Void)?
+    private var onNextBrowser: ((NSWindow, TabManager) -> Void)?
     private var settingsRequestedForNextWindow = false
     private var fileShelfRequestedForNextWindow = false
     private weak var observedManager: TabManager?
@@ -65,6 +66,10 @@ final class BrowserWindowCommands: ObservableObject {
         guard managers.object(forKey: window) !== manager else { return }
         managers.setObject(manager, forKey: window)
         ExternalFileRequests.shared.register(manager, window: window)
+        if let action = onNextBrowser {
+            onNextBrowser = nil
+            DispatchQueue.main.async { self.raise(window); action(window, manager) }
+        }
         if settingsRequestedForNextWindow {
             settingsRequestedForNextWindow = false
             // Registration may happen during a SwiftUI view update.
@@ -75,6 +80,16 @@ final class BrowserWindowCommands: ObservableObject {
             DispatchQueue.main.async { [weak manager] in manager?.activeModel.selectSidebarDestination(.fileShelf) }
         }
         DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    func presentBrowser(_ action: @escaping (NSWindow, TabManager) -> Void) {
+        if let (window, manager) = browserWindowForShelf() {
+            raise(window)
+            action(window, manager)
+        } else if let openNewWindow, onNextBrowser == nil {
+            onNextBrowser = action
+            openNewWindow()
+        }
     }
 
     func openSettings() {

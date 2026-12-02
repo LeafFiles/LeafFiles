@@ -22,6 +22,7 @@ struct ArchiveBrowserEntry: Identifiable {
     let path: String
     let member: ArchiveMember?
     let directory: Bool
+    var category: FileCategory { FileTypeDB.info(name: name, isDirectory: directory, isSymlink: member?.isLink == true, isBundle: false).category }
     var name: String { path.split(separator: "/").last.map(String.init) ?? path }
 }
 
@@ -29,6 +30,9 @@ struct ArchiveBrowserEntry: Identifiable {
 struct ArchiveDirectoryIndex {
     private var children: [String: [ArchiveBrowserEntry]] = [:]
     private var searchable: [ArchiveBrowserEntry] = []
+    private var byType: [FileCategory: [ArchiveBrowserEntry]] = [:]
+    var categories: [FileCategory] { FileCategory.allCases.filter { byType[$0] != nil } }
+    func count(for category: FileCategory) -> Int { byType[category]?.count ?? 0 }
 
     init(entries: [ArchiveMember] = []) {
         var folders: [String: ArchiveBrowserEntry] = [:]
@@ -61,10 +65,15 @@ struct ArchiveDirectoryIndex {
         }
         for key in Array(children.keys) { children[key]?.sort(by: Self.ordered) }
         searchable.sort(by: Self.ordered)
+        byType = Dictionary(grouping: searchable.filter { !$0.directory }, by: \.category)
     }
 
-    func rows(in directory: String = "", matching query: String = "") -> [ArchiveBrowserEntry] {
+    func rows(in directory: String = "", matching query: String = "", category: FileCategory? = nil) -> [ArchiveBrowserEntry] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let category {
+            let rows = byType[category] ?? []
+            return query.isEmpty ? rows : rows.filter { $0.path.localizedStandardContains(query) }
+        }
         return query.isEmpty ? children[directory] ?? [] : searchable.filter { $0.path.localizedStandardContains(query) }
     }
 

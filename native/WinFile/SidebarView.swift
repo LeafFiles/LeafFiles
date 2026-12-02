@@ -13,6 +13,9 @@ struct SidebarView: View {
     @ObservedObject var model: BrowserModel
     var isShowingSettings = false
     var openSettings: () -> Void = {}
+    var openPair: (SavedPanePair) -> Void = { _ in }
+    var showDialog: (DialogKind) -> Void = { _ in }
+    @ObservedObject private var workflows = SavedWorkflows.shared
     /// 分类的显示与顺序（右键菜单与拖拽排序共用）
     @ObservedObject private var preferences = SidebarPreferences.shared
     @ObservedObject private var shelf = FileShelfStore.shared
@@ -90,6 +93,31 @@ struct SidebarView: View {
                 }
             } header: {
                 sectionHeader(WLocalizedString("sidebar.favorites", comment: "个人收藏"), expanded: $favoritesExpanded)
+            }
+
+            if !workflows.pairs.isEmpty {
+                Section(L("workspace.list", "双栏工作区")) {
+                    ForEach(workflows.pairs) { pair in
+                        Button { openPair(pair) } label: { Label(pair.name, systemImage: "rectangle.split.2x1") }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(L("action.rename", "重命名")) { showDialog(.namePair(pair)) }
+                                Button(L("workflow.remove", "移除记录")) { workflows.remove(pair.id) }
+                            }
+                    }
+                }
+            }
+            if !workflows.searches.isEmpty {
+                Section(L("workflow.searches", "常用搜索")) {
+                    ForEach(workflows.searches) { preset in
+                        Button { showDialog(.savedSearch(preset)) } label: { Label(preset.name, systemImage: "magnifyingglass") }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(L("workflow.editSearch", "编辑搜索条件")) { showDialog(.savedSearch(preset)) }
+                                Button(L("workflow.remove", "移除记录")) { workflows.remove(preset.id) }
+                            }
+                    }
+                }
             }
 
             Section {
@@ -214,6 +242,7 @@ struct SidebarView: View {
                                 in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("sidebar.shelf")
+                .onDrop(of: FileShelfDrop.types, isTargeted: nil, perform: receiveShelfDrop)
                 .accessibilityAddTraits(model.isFileShelfView ? .isSelected : [])
                 .contextMenu {
                     ForEach(FileShelfPresentation.allCases) { shape in

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-REPOSITORY = "https://github.com/fakerUZI/macos_winfile"
+REPOSITORY = "https://github.com/LeafFiles/LeafFiles"
 ACCOUNT = "local.winfile.mac"
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 

@@ -1,23 +1,92 @@
 import Combine
 import Foundation
+import Darwin
 
 struct FileShelfEntry: Codable, Hashable, Identifiable {
     let path: String
     let inode: UInt64
     let device: UInt64
+    let volumeUUID: String?
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }
 
     init?(_ url: URL) {
         guard url.isFileURL, url.path != "/" else { return nil }
         let url = url.standardizedFileURL
-        guard let identity = FileMoveRecord(original: url, current: url) else { return nil }
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
         path = url.path
-        inode = identity.inode
-        device = identity.device
+        inode = info.st_ino
+        device = UInt64(truncatingIfNeeded: info.st_dev)
+        volumeUUID = Self.volumeID(at: url, info: info)
     }
 
-    var isCurrent: Bool { FileShelfEntry(url) == self }
+    enum Status { case current, expired, unavailable }
+
+    private static func volumeID(at url: URL, info: stat) -> String? {
+        // The shelf references a symbolic link itself, even if its target is on another disk.
+        let location = (info.st_mode & S_IFMT) == S_IFLNK ? url.deletingLastPathComponent() : url
+        return try? location.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+    }
+
+    private func sameVolume(at location: URL, info: stat) -> Bool {
+        if let volumeUUID {
+            return Self.volumeID(at: location, info: info) == volumeUUID
+        }
+        // References saved before volume UUIDs were recorded only have the device number.
+        return UInt64(truncatingIfNeeded: info.st_dev) == device
+    }
+
+    var status: Status {
+        var info = stat()
+        if lstat(path, &info) == 0 {
+            guard sameVolume(at: url, info: info) else { return .unavailable }
+            return info.st_ino == inode ? .current : .expired
+        }
+        var error = errno
+        var location = url
+        // ENOENT can also mean a volume is offline. Only expire an absent path
+        // when an accessible ancestor still belongs to the original volume.
+        while error == ENOENT || error == ENOTDIR {
+            guard location.path != "/" else { break }
+            location.deleteLastPathComponent()
+            if stat(location.path, &info) == 0 {
+                return sameVolume(at: location, info: info) ? .expired : .unavailable
+            }
+            error = errno
+        }
+        return .unavailable
+    }
+
+    // Older releases only saved st_dev, which macOS can renumber between boots.
+    // Recover a renumbered reference only inside the user's startup-disk home,
+    // when the original path and inode still match. Never guess on external volumes.
+    func upgradedLegacyReference() -> FileShelfEntry? {
+        guard volumeUUID == nil, let current = FileShelfEntry(url),
+              current.path == path, current.inode == inode, let uuid = current.volumeUUID else { return nil }
+        if current.device == device { return current }
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        let startupData = URL(fileURLWithPath: "/System/Volumes/Data", isDirectory: true)
+        guard parent == home || parent.path.hasPrefix(home.path + "/"),
+              uuid == (try? startupData.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString)
+        else { return nil }
+        return current
+    }
+
+    var isCurrent: Bool { status == .current }
+
+    static func compress(_ entries: [FileShelfEntry], to directory: URL, name: String,
+                         cancellation: ScanCancellation) throws -> URL {
+        let references = Dictionary(entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        return try ArchiveService.compress(checkedSources: entries.map(\.url), to: directory, name: name,
+                                           cancellation: cancellation, validateSource: { url in
+            guard references[url.standardizedFileURL.path]?.isCurrent == true else {
+                throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: url.path])
+            }
+        })
+    }
 }
 
 @MainActor
@@ -41,7 +110,7 @@ final class FileShelfStore: ObservableObject {
     }
 
     static let shared = FileShelfStore()
-    static let limit = 200
+    nonisolated static let limit = 200
     private static let storageKey = "FileShelf.References.v1"
     private let defaults: UserDefaults
     @Published private(set) var entries: [FileShelfEntry]
@@ -49,7 +118,7 @@ final class FileShelfStore: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published var message: String?
     private var refreshTask: Task<Void, Never>?
-    private var clearGeneration = 0
+    private(set) var clearGeneration = 0
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -58,6 +127,7 @@ final class FileShelfStore: ObservableObject {
         var paths = Set<String>()
         entries = Array(restored.filter { $0.path.hasPrefix("/") && paths.insert($0.path).inserted }.prefix(Self.limit))
         unavailable = Set(entries.map(\.id))
+        refresh()
     }
 
     func matchingEntries(_ query: String) -> [FileShelfEntry] {
@@ -92,10 +162,15 @@ final class FileShelfStore: ObservableObject {
             var added = Set<String>()
             for entry in resolved {
                 if let index = accepted.firstIndex(where: { $0.id == entry.id }) {
-                    if accepted[index] != entry {
-                        accepted[index] = entry
-                        added.insert(entry.id)
+                    let previous = accepted[index]
+                    let sameVolume: Bool
+                    if let oldID = previous.volumeUUID, let newID = entry.volumeUUID {
+                        sameVolume = oldID == newID
+                    } else {
+                        sameVolume = previous.device == entry.device
                     }
+                    accepted[index] = entry
+                    if previous.inode != entry.inode || !sameVolume { added.insert(entry.id) }
                 } else if accepted.count < Self.limit {
                     accepted.append(entry)
                     added.insert(entry.id)
@@ -130,18 +205,62 @@ final class FileShelfStore: ObservableObject {
     }
 
     func refresh() {
+        validateEntries(showProgress: true)
+    }
+
+    private func validateEntries(showProgress: Bool) {
         refreshTask?.cancel()
         let snapshot = entries
-        guard !snapshot.isEmpty else { unavailable = []; isRefreshing = false; return }
-        isRefreshing = true
-        refreshTask = Task { [weak self] in
-            let missing = await Task.detached(priority: .utility) {
-                snapshot.filter { !$0.isCurrent }
-            }.value
-            guard let self, !Task.isCancelled else { return }
-            self.unavailable = Set(missing.filter { self.entries.contains($0) }.map(\.id))
-            self.isRefreshing = false
+        guard !snapshot.isEmpty else {
+            if isRefreshing { isRefreshing = false }
+            return
         }
+        if showProgress && !isRefreshing { isRefreshing = true }
+        refreshTask = Task { [weak self] in
+            let check = Task.detached(priority: .utility) {
+                var expired = Set<FileShelfEntry>()
+                var offline = Set<FileShelfEntry>()
+                var upgraded = [FileShelfEntry: FileShelfEntry]()
+                for entry in snapshot {
+                    if Task.isCancelled { break }
+                    if let current = entry.upgradedLegacyReference() {
+                        upgraded[entry] = current
+                        continue
+                    }
+                    switch entry.status {
+                    case .expired: expired.insert(entry)
+                    case .unavailable: offline.insert(entry)
+                    case .current: break
+                    }
+                }
+                return (expired, offline, upgraded)
+            }
+            let (expired, offline, upgraded) = await withTaskCancellationHandler {
+                await check.value
+            } onCancel: {
+                check.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            self?.applyValidation(expired: expired, offline: offline, upgraded: upgraded)
+            guard self?.entries.isEmpty == false else { return }
+            // Also catch Finder changes while the shelf remains open or collapsed.
+            do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
+            self?.validateEntries(showProgress: false)
+        }
+    }
+
+    private func applyValidation(expired: Set<FileShelfEntry>, offline: Set<FileShelfEntry>,
+                                 upgraded: [FileShelfEntry: FileShelfEntry]) {
+        if !expired.isEmpty || !upgraded.isEmpty {
+            let updated = entries.compactMap { entry in expired.contains(entry) ? nil : (upgraded[entry] ?? entry) }
+            if updated != entries {
+                entries = updated
+                persist()
+            }
+        }
+        let unavailableIDs = Set(entries.filter { offline.contains($0) }.map(\.id))
+        if unavailable != unavailableIDs { unavailable = unavailableIDs }
+        if isRefreshing { isRefreshing = false }
     }
 
     private func persist() {

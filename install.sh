@@ -3,7 +3,7 @@
 # Keep legacy download URLs and executable identity; migrate the installed bundle name.
 set -euo pipefail
 
-RELEASE_URL="https://github.com/fakerUZI/macos_winfile/releases/latest/download"
+RELEASE_URL="https://github.com/LeafFiles/LeafFiles/releases/latest/download"
 INSTALL_DIR="/Applications"
 OPEN_APP=1
 while [ "$#" -gt 0 ]; do

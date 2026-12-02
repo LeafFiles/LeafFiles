@@ -56,13 +56,15 @@ struct RenameSheet: View {
 struct TextInputSheet: View {
     @ObservedObject private var localization = Localization.shared
     let titleKey: String
+    let commitTitle: String
     let defaultText: String
     let onCommit: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @FocusState private var focused: Bool
 
-    init(titleKey: String, defaultText: String, onCommit: @escaping (String) -> Void) {
+    init(titleKey: String, defaultText: String, commitTitle: String = L("button.create", "创建"), onCommit: @escaping (String) -> Void) {
+        self.commitTitle = commitTitle
         self.titleKey = titleKey
         self.defaultText = defaultText
         self.onCommit = onCommit
@@ -81,7 +83,7 @@ struct TextInputSheet: View {
                 Spacer()
                 Button(WLocalizedString("button.cancel", comment: "取消")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(WLocalizedString("button.create", comment: "创建"), action: commit)
+                Button(commitTitle, action: commit)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
             }

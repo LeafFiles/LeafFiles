@@ -356,6 +356,10 @@ struct FileTableView: View {
             option.state = model.layout == layout ? .on : .off
             viewMenu.addItem(option)
         }
+        if model.canRememberFolderDisplay {
+            viewMenu.addItem(.separator())
+            viewMenu.addItem(ClosureMenuItem(title: model.folderDisplayActionTitle) { [weak model] in model?.toggleFolderDisplay() })
+        }
         viewItem.submenu = viewMenu
         menu.addItem(viewItem)
 
@@ -630,7 +634,7 @@ struct FileIconGridView: View {
     }
 
     private func tile(for item: FileItem) -> some View {
-        FileTile(style: style, item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id))
+        FileTile(style: style, item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id), folderCovers: model.showsFolderCovers && !model.isSearching && !model.isCategoryView)
             // 图标视图没有 NSTableView，双击通过标记交给窗口级鼠标监听处理
             .background(
                 FileTileMarker(item: item) {
@@ -887,8 +891,12 @@ struct FileItemContextMenu: View {
                 Button(L("action.extractFolder", "解压到独立文件夹")) { model.extractArchives(archiveTargets, createFolder: true) }
                 Button(L("action.extractTo", "解压到…")) { model.chooseExtractionDestination(for: archiveTargets) }
             }
-            Button(L("action.compress", "压缩为 zip")) { model.compressSelection() }
-                .disabled(!model.canCompress)
+            let itemsToZip = sidebarTargets
+            Button(L("action.compress", "压缩为 zip")) { model.compressSelection(itemsToZip) }
+                .disabled(!model.canCompress(itemsToZip))
+            Button(L("action.compressWindows", "压缩为 ZIP（检查 Windows 文件名）")) {
+                model.compressSelection(itemsToZip, checkWindowsNames: true)
+            }.disabled(!model.canCompress(itemsToZip))
             Divider()
         }
         Button(WLocalizedString("menu.duplicate", comment: "制作副本")) { model.duplicateSelection() }
@@ -916,10 +924,11 @@ struct FileTile: View {
     let item: FileItem
     let selected: Bool
     var isCut: Bool = false
+    var folderCovers = false
     @ObservedObject private var defaultApps = DefaultAppService.shared
 
     var body: some View {
-        NativeFileTile(style: style, item: item, selected: selected, badge: badge, isCut: isCut)
+        NativeFileTile(style: style, item: item, selected: selected, badge: badge, isCut: isCut, folderCovers: folderCovers)
         .frame(maxWidth: .infinity, minHeight: style.pitch - 10, maxHeight: style.pitch - 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

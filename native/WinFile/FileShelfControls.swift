@@ -17,8 +17,7 @@ struct FileShelfSearchField: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L("shelf.clearSearch", "清除搜索"))
-                .help(L("shelf.clearSearch", "清除搜索"))
+                .fileShelfButtonHelp(L("shelf.clearSearch", "清除搜索"))
             }
         }
         .font(.callout)
@@ -38,13 +37,23 @@ struct FileShelfClearSelectionButton: View {
                 .labelStyle(.iconOnly)
         }
         .buttonStyle(LeafToolbarButtonStyle())
-        .help(L("shelf.clearSelection", "清除选择"))
         .accessibilityIdentifier("shelf.clearSelection")
         .disabled(!hasSelection)
+        .fileShelfButtonHelp(L("shelf.clearSelection", "清除选择"))
     }
 }
 
-struct FileShelfShareButton: NSViewRepresentable {
+struct FileShelfShareButton: View {
+    let entries: [FileShelfEntry]
+
+    var body: some View {
+        FileShelfShareControl(entries: entries)
+            .frame(width: 24, height: 24)
+            .fileShelfButtonHelp(L("shelf.share", "发送所选文件"))
+    }
+}
+
+private struct FileShelfShareControl: NSViewRepresentable {
     let entries: [FileShelfEntry]
     @Environment(\.colorScheme) private var colorScheme
 
@@ -63,7 +72,6 @@ struct FileShelfShareButton: NSViewRepresentable {
     func updateNSView(_ button: ShareButton, context: Context) {
         let title = L("shelf.share", "发送所选文件")
         button.setAccessibilityLabel(title)
-        button.toolTip = title
         button.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         button.entries = entries
     }
@@ -101,5 +109,17 @@ struct FileShelfShareButton: NSViewRepresentable {
                 picker.show(relativeTo: bounds, of: self, preferredEdge: .minY)
             }
         }
+    }
+}
+
+struct FileShelfPasteButton: View {
+    var body: some View {
+        Button(action: FileShelfDrop.paste) {
+            Label(L("shelf.pasteImage", "粘贴图片或文件"), systemImage: "doc.on.clipboard").labelStyle(.iconOnly)
+        }
+        .buttonStyle(LeafToolbarButtonStyle())
+        .fileShelfButtonHelp(L("shelf.pasteImage", "粘贴图片或文件"),
+                            detail: L("shelf.pasteImageHint", "粘贴图片或文件。直接导入的图片保存在「图片/LeafFiles」。"))
+        .accessibilityIdentifier("shelf.paste")
     }
 }

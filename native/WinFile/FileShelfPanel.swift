@@ -164,6 +164,7 @@ final class FileShelfPanel: ObservableObject {
     private func tick() {
         let screen = updateHandles()
         let pointer = NSEvent.mouseLocation
+        if let visiblePresentation { panel(for: visiblePresentation)?.updateButtonHint(at: pointer) }
         if presentation == .notch {
             guard notchHover, let screen, screen.shelfNotch.containsTrigger(pointer) else {
                 resetDwell()
@@ -285,7 +286,7 @@ final class FileShelfPanel: ObservableObject {
         filePreview.show(entry, in: panel)
     }
 
-    private func panel(for shape: FileShelfPresentation) -> NSPanel? {
+    private func panel(for shape: FileShelfPresentation) -> ShelfOverlayPanel? {
         shape == .side ? sidePanel : notchPanel
     }
 
@@ -322,9 +323,10 @@ final class FileShelfPanel: ObservableObject {
         grip.setAccessibilityIdentifier("shelf.side.handle")
         grip.target = self
         grip.action = #selector(openSideFromGrip)
-        grip.registerForDraggedTypes([.fileURL])
+        grip.registerForDraggedTypes(FileShelfDrop.pasteboardTypes + [.init(FileShelfDrop.qtMarker.identifier)])
+        grip.onPrivateDrag = { [weak self] in self?.showPrivateDragHint() }
         grip.onDropTargetChanged = { [weak self] in self?.updateDropTarget($0) }
-        grip.onFileDrop = { [weak self] in self?.addDroppedFiles($0) }
+        grip.onFileDrop = { [weak self] urls, skipped in self?.addDroppedFiles(urls, unreadable: skipped) }
         let menu = NSMenu()
         let manage = menu.addItem(withTitle: L("shelf.manage", "管理中转区"), action: #selector(openManagement), keyEquivalent: "")
         manage.target = self
@@ -372,15 +374,17 @@ final class FileShelfPanel: ObservableObject {
                 button.setAccessibilityLabel(L("shelf.expand", "展开中转区"))
                 button.target = self
                 button.action = #selector(openNotchFromHandle)
-                button.registerForDraggedTypes([.fileURL])
+                button.registerForDraggedTypes(FileShelfDrop.pasteboardTypes + [.init(FileShelfDrop.qtMarker.identifier)])
+                button.onPrivateDrag = { [weak self] in self?.showPrivateDragHint() }
                 button.onDropTargetChanged = { [weak self] targeted in
                     self?.updateDropTarget(targeted)
                 }
-                button.onFileDrop = { [weak self] urls in self?.addDroppedFiles(urls) }
+                button.onFileDrop = { [weak self] urls, skipped in self?.addDroppedFiles(urls, unreadable: skipped) }
                 new.contentView = button
             } else {
                 let hosting = NSHostingView(rootView: FileShelfNotchHandle(
                     expand: { [weak self] in self?.openNotchFromHandle() },
+                    onPrivateDrag: { [weak self] in self?.showPrivateDragHint() },
                     onDropTargetChanged: { [weak self] in self?.updateDropTarget($0) },
                     onFileDrop: { [weak self] urls, unreadable in self?.addDroppedFiles(urls, unreadable: unreadable) }
                 ))
@@ -399,6 +403,10 @@ final class FileShelfPanel: ObservableObject {
               let screen = notchTriggerScreen() else { return }
         shownAtEdge = true
         show(.notch, on: screen, focus: true)
+    }
+
+    private func showPrivateDragHint() {
+        showDropFeedback(FileShelfDrop.privateDragHint, symbol: "doc.on.clipboard", dismissAfter: 3)
     }
 
     private func updateDropTarget(_ targeted: Bool) {
@@ -559,7 +567,8 @@ private extension NSScreen {
 
 private class FileShelfNotchClickArea: NSButton {
     var onDropTargetChanged: ((Bool) -> Void)?
-    var onFileDrop: (([URL]) -> Void)?
+    var onFileDrop: (([URL], Int) -> Void)?
+    var onPrivateDrag: (() -> Void)?
     private(set) var isDropTarget = false {
         didSet {
             guard isDropTarget != oldValue else { return }
@@ -571,12 +580,19 @@ private class FileShelfNotchClickArea: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingUpdated(sender)
+        if sender.draggingPasteboard.availableType(from: FileShelfDrop.pasteboardTypes) == nil {
+            onPrivateDrag?()
+            return []
+        }
+        return draggingUpdated(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        isDropTarget = sender.draggingSourceOperationMask.contains(.copy)
-        return isDropTarget ? .copy : []
+        guard sender.draggingPasteboard.availableType(from: FileShelfDrop.pasteboardTypes) != nil else { return [] }
+        let allowed = sender.draggingSourceOperationMask
+        let operation: NSDragOperation = allowed.contains(.copy) ? .copy : allowed.intersection(.generic)
+        isDropTarget = !operation.isEmpty
+        return operation
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) { isDropTarget = false }
@@ -587,12 +603,9 @@ private class FileShelfNotchClickArea: NSButton {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
-                                                        options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         isDropTarget = false
-        guard !urls.isEmpty else { return false }
-        onFileDrop?(urls)
-        return true
+        guard let onFileDrop else { return false }
+        return FileShelfDrop.receive(FileShelfDrop.providers(from: sender.draggingPasteboard), completion: onFileDrop)
     }
 }
 
@@ -659,6 +672,8 @@ final class ShelfOverlayPanel: NSPanel {
     var onRemoveSelection: (() -> Void)?
     var onPointerInteraction: (() -> Void)?
     let itemMarkers = NSHashTable<FileShelfItemMarkerView>.weakObjects()
+    let buttonHints = NSHashTable<FileShelfHelpTrackingView>.weakObjects()
+    private weak var hoveredButton: FileShelfHelpTrackingView?
     private weak var hovered: FileShelfItemMarkerView?
     private weak var pressed: FileShelfItemMarkerView?
     private var pressTimer: Timer?
@@ -770,7 +785,20 @@ final class ShelfOverlayPanel: NSPanel {
         if hovered === marker { setHovered(nil) }
     }
 
+    // The shelf may never become key. Its existing edge timer also tracks disabled buttons.
+    func updateButtonHint(at screenPoint: CGPoint) {
+        let point = convertPoint(fromScreen: screenPoint)
+        let button = frame.contains(screenPoint) && NSEvent.pressedMouseButtons == 0
+            ? buttonHints.allObjects.first { $0.contains(windowPoint: point) } : nil
+        guard hoveredButton !== button else { return }
+        hoveredButton?.hideHint()
+        hoveredButton = button
+        button?.showHint()
+    }
+
     func resetPointerTracking() {
+        hoveredButton?.hideHint()
+        hoveredButton = nil
         itemMouseDown = nil
         cancelPress()
         setHovered(nil)
@@ -835,16 +863,18 @@ private struct FileShelfView: View {
     private var selectionActions: some View {
         let entries = visibleEntries.filter { selected.contains($0.id) }
         return HStack(spacing: 8) {
+            FileShelfPasteButton()
+            FileShelfArchiveActions(entries: entries)
             FileShelfShareButton(entries: entries.filter { !store.unavailable.contains($0.id) })
-                .frame(width: 24, height: 24)
             Button { remove(entries) } label: {
                 Label(L("shelf.removeSelection", "从中转区移除所选项"), systemImage: "minus.circle")
                     .labelStyle(.iconOnly)
             }
             .buttonStyle(LeafToolbarButtonStyle())
-            .help(L("shelf.removeHint", "只移除所选中转记录，原文件保留在原位。"))
             .accessibilityIdentifier("shelf.removeSelection")
             .disabled(entries.isEmpty)
+            .fileShelfButtonHelp(L("shelf.removeSelection", "从中转区移除所选项"),
+                                detail: L("shelf.removeHint", "只移除所选中转记录，原文件保留在原位。"))
             FileShelfClearSelectionButton(hasSelection: !selected.isEmpty) {
                 selected = []
                 selectionAnchor = nil
@@ -939,14 +969,14 @@ private struct FileShelfView: View {
                 Label(L("shelf.settings", "中转区设置…"), systemImage: "gearshape").labelStyle(.iconOnly)
             }
             .buttonStyle(LeafToolbarButtonStyle())
-            .help(L("shelf.settings", "中转区设置…"))
+            .fileShelfButtonHelp(L("shelf.settings", "中转区设置…"))
             .accessibilityIdentifier("shelf.drawer.settings")
             Button(action: close) {
                 Label(L("shelf.collapse", "收起中转区"), systemImage: "xmark")
                     .font(.system(size: 11, weight: .semibold)).labelStyle(.iconOnly)
             }
             .buttonStyle(LeafToolbarButtonStyle())
-            .help(L("shelf.collapse", "收起中转区"))
+            .fileShelfButtonHelp(L("shelf.collapse", "收起中转区"))
             .accessibilityIdentifier("shelf.drawer.close")
         }
         .padding(.horizontal, 14)
@@ -969,7 +999,7 @@ private struct FileShelfView: View {
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(LeafToolbarButtonStyle())
-                .help(L("shelf.collapse", "收起中转区"))
+                .fileShelfButtonHelp(L("shelf.collapse", "收起中转区"))
                 .accessibilityIdentifier("shelf.notch.close")
             }
             notchFiles
@@ -1005,7 +1035,7 @@ private struct FileShelfView: View {
             shape.strokeBorder(isDropTarget ? Color.accentColor : .white.opacity(0.10),
                                lineWidth: isDropTarget ? 2 : 1).allowsHitTesting(false)
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTarget, perform: receiveShelfDrop)
+        .onDrop(of: FileShelfDrop.types, isTargeted: $isDropTarget, perform: receiveShelfDrop)
     }
 
     @ViewBuilder
@@ -1021,13 +1051,17 @@ private struct FileShelfView: View {
         let unavailable = store.unavailable.contains(entry.id)
         let picked = selected.contains(entry.id)
         let shape = RoundedRectangle(cornerRadius: 9)
-        let card = VStack(spacing: 5) {
-            FileShelfIcon(entry: entry, unavailable: unavailable, size: 32)
-            Text(entry.url.lastPathComponent)
-                .font(.caption.weight(.medium)).truncationMode(.middle).lineLimit(1)
-            Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                .font(.caption).foregroundStyle(picked ? Color.accentColor : .secondary)
-                .accessibilityHidden(true)
+        let card = VStack(spacing: 4) {
+            FileShelfNotchArtwork(entry: entry, unavailable: unavailable, active: presenter.visiblePresentation == .notch)
+            HStack(spacing: 4) {
+                Text(entry.url.lastPathComponent)
+                    .font(.caption.weight(.medium)).truncationMode(.middle).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                    .font(.caption).foregroundStyle(picked ? Color.accentColor : .secondary)
+                    .accessibilityHidden(true)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(5)
         .frame(width: 102)
@@ -1109,7 +1143,7 @@ private struct FileShelfView: View {
         .overlay {
             if isDropTarget { shape.strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) }
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTarget, perform: receiveShelfDrop)
+        .onDrop(of: FileShelfDrop.types, isTargeted: $isDropTarget, perform: receiveShelfDrop)
     }
 
     private func fileInteractions<Content: View>(for entry: FileShelfEntry,
@@ -1140,9 +1174,8 @@ private struct FileShelfView: View {
         }
         .buttonStyle(.plain)
         .background(.regularMaterial, in: Circle())
-        .accessibilityLabel(L("shelf.remove", "移出中转区"))
         .accessibilityIdentifier("shelf.item.remove")
-        .help(L("shelf.remove", "移出中转区"))
+        .fileShelfButtonHelp(L("shelf.remove", "移出中转区"))
     }
 
     @ViewBuilder
@@ -1201,6 +1234,7 @@ private struct FileShelfDropFeedback: View {
 
 private struct FileShelfNotchHandle: View {
     let expand: () -> Void
+    let onPrivateDrag: () -> Void
     let onDropTargetChanged: (Bool) -> Void
     let onFileDrop: ([URL], Int) -> Void
     @ObservedObject private var store = FileShelfStore.shared
@@ -1228,19 +1262,23 @@ private struct FileShelfNotchHandle: View {
             Button(L("shelf.settings", "中转区设置…")) { FileShelfPanel.shared.openSettings() }
         }
         .onChange(of: isDropTarget, perform: onDropTargetChanged)
-        .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { providers in
-            guard !providers.isEmpty else { return false }
-            SidebarFolderDrop.load(providers, completion: onFileDrop)
-            return true
+        .onDrop(of: FileShelfDrop.types, isTargeted: $isDropTarget) { providers in
+            if FileShelfDrop.isPrivateOnly(providers) {
+                onPrivateDrag()
+                return false
+            }
+            return FileShelfDrop.receive(providers, completion: onFileDrop)
         }
     }
 }
 
 @MainActor
 func receiveShelfDrop(_ providers: [NSItemProvider]) -> Bool {
-    guard !providers.isEmpty else { return false }
-    SidebarFolderDrop.load(providers) { urls, failed in FileShelfStore.shared.add(urls, unreadable: failed) }
-    return true
+    if FileShelfDrop.isPrivateOnly(providers) {
+        FileShelfStore.shared.message = FileShelfDrop.privateDragHint
+        return false
+    }
+    return FileShelfDrop.receive(providers) { urls, failed in FileShelfStore.shared.add(urls, unreadable: failed) }
 }
 
 private struct FileShelfDrawerDragHandle: NSViewRepresentable {
@@ -1322,6 +1360,54 @@ private struct FileShelfDrawerShape: InsettableShape {
     }
 }
 
+private extension FileShelfEntry {
+    var isShelfMedia: Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .image) || type.conforms(to: .movie) || type.conforms(to: .video)
+    }
+
+    func shelfThumbnail(size: CGFloat) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let version = await Task.detached(priority: .utility) { () -> String? in
+            guard self.isCurrent,
+                  let values = try? self.url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+            return "\(self.device):\(self.inode):\(values.contentModificationDate?.timeIntervalSince1970 ?? 0):\(values.fileSize ?? 0)"
+        }.value
+        guard !Task.isCancelled, let version else { return nil }
+        let thumbnail = await ThumbnailService.shared.thumbnail(for: url, size: size, version: version).image
+        guard !Task.isCancelled, let thumbnail, isCurrent else { return nil }
+        return thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+}
+
+private struct FileShelfNotchArtwork: View {
+    let entry: FileShelfEntry
+    let unavailable: Bool
+    let active: Bool
+    @State private var preview: (entry: FileShelfEntry, image: CGImage)?
+
+    var body: some View {
+        let request = active && !unavailable ? entry : nil
+        Color.clear.overlay {
+            if let preview, preview.entry == request {
+                Image(decorative: preview.image, scale: 1)
+                    .resizable().interpolation(.high).scaledToFit()
+            } else {
+                FileShelfIcon(entry: entry, unavailable: unavailable, size: 32, draggable: false)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: request) {
+            preview = nil
+            guard let request, let image = await request.shelfThumbnail(size: 96), !Task.isCancelled else { return }
+            preview = (request, image)
+        }
+    }
+}
+
 private struct FileShelfSideCard: View {
     let entry: FileShelfEntry
     let unavailable: Bool
@@ -1329,9 +1415,7 @@ private struct FileShelfSideCard: View {
     @State private var preview: (entry: FileShelfEntry, image: CGImage?)?
 
     private var mediaEntry: FileShelfEntry? {
-        guard !unavailable, let type = UTType(filenameExtension: entry.url.pathExtension),
-              type.conforms(to: .image) || type.conforms(to: .movie) || type.conforms(to: .video) else { return nil }
-        return entry
+        !unavailable && entry.isShelfMedia ? entry : nil
     }
 
     private var previewImage: CGImage? {
@@ -1376,20 +1460,9 @@ private struct FileShelfSideCard: View {
         .contentShape(shell)
         .task(id: mediaEntry) {
             guard let entry = mediaEntry else { return }
-            let version = await Task.detached(priority: .utility) { () -> String? in
-                guard entry.isCurrent else { return nil }
-                let values = try? entry.url.resourceValues(forKeys: [.contentModificationDateKey])
-                return "\(entry.device):\(entry.inode):\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
-            }.value
+            let image = await entry.shelfThumbnail(size: 260)
             guard !Task.isCancelled else { return }
-            if let version {
-                let thumbnail = await ThumbnailService.shared.thumbnail(for: entry.url, size: 260, version: version).image
-                if !Task.isCancelled {
-                    preview = (entry, thumbnail?.cgImage(forProposedRect: nil, context: nil, hints: nil))
-                }
-            } else {
-                preview = (entry, nil)
-            }
+            preview = (entry, image)
         }
     }
 
