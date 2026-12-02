@@ -594,5 +594,18 @@
   "软件许可": "Software license",
   "源码可以用于商业产品吗？": "Can I use the source in a commercial product?",
   "v2.8.1 及此前按 MIT 发布的代码可以依 MIT 条款商用。采用新协议的源码可供非商业修改和分发。用它做商业产品、对外提供收费文件管理服务或转售软件，须另获书面授权。": "Code released under MIT through v2.8.1 remains available for commercial use under MIT. The newly licensed source allows noncommercial modification and distribution. Using it in a commercial product, offering its file management features as a paid service, or reselling the software requires separate written permission.",
-  "查看完整协议": "Read the full license"
+  "查看完整协议": "Read the full license",
+  "哪些软件占了空间？": "Which apps are using your storage?",
+  "2026.12.02 · 正式发布": "Released December 2, 2026",
+  "进入软件清理，自动分析当前 Mac": "Open Software Cleanup to analyze this Mac",
+  "按软件查看数据目录、占用和下载来源。来源不明确的下载会单独计数，再次进入会识别新装或卸载的软件。": "Inspect data folders, usage and attributed downloads by app. Unassigned downloads are counted separately. Reopen the page to detect installed or removed apps.",
+  "来自不同目录的文件可以放到一起。看缩略图核对内容，悬停查看按钮名称，再一起复制、移动或分享。": "Collect files from different folders. Check thumbnails, hover over buttons for their names, then copy, move or share the files together.",
+  "QQ 接收文件": "QQ received files",
+  "按来源找到存在系统下载目录里的文件，也可选择 QQ 的自定义接收目录。": "Find files saved by QQ in Downloads, or choose a custom received-files folder.",
+  "QQ 接收文件 · 示例数据": "QQ received files with sample data",
+  "压缩包浏览": "Archive browser",
+  "在列表与图标间切换，按类型浏览包内文件，只提取需要的项目。": "Switch between list and icon views, browse entries by type and extract only what you need.",
+  "压缩包图标视图 · 示例数据": "Archive icon view with sample data",
+  "按修改日期混排文件与文件夹": "Sorting files and folders together by modification date",
+  "感谢近期反馈 ·": "Thanks for recent feedback ·"
 }
