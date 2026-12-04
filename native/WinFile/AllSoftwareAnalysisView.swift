@@ -60,7 +60,7 @@ struct AllSoftwareAnalysisView: View {
                                         Text(location.kind.title + (item.map { " · " + sizeText([$0]) } ?? ""))
                                         Text(FileSystemService.abbreviate(location.url)).font(.caption).foregroundStyle(.secondary)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(.plain).help(location.url.path)
+                                }.buttonStyle(.plain).leafHelp(location.url.path)
                             }
                             Divider()
                             let files = downloads.byApp[app.id] ?? []
@@ -77,7 +77,7 @@ struct AllSoftwareAnalysisView: View {
                                             Text(FileItem.formatSize(file.bytes)).foregroundStyle(.secondary)
                                             Image(systemName: "arrow.up.forward.square")
                                         }
-                                    }.buttonStyle(.plain).help(file.url.path)
+                                    }.buttonStyle(.plain).leafHelp(file.url.path)
                                 }
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
@@ -120,7 +120,7 @@ struct SoftwareAnalysisButton: View {
     var body: some View {
         Button(action: show) {
             Label(title, systemImage: "chart.bar")
-        }.help(L("analysis.automaticHint", "打开软件清理会自动分析这台 Mac 上的应用。"))
+        }.leafHelp(L("analysis.automaticHint", "打开软件清理会自动分析这台 Mac 上的应用。"))
     }
 
     private var title: String {

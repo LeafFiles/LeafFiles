@@ -41,7 +41,8 @@ struct CachedTabContent: NSViewRepresentable {
         private func content(_ input: CachedTabContent, model: BrowserModel) -> AnyView {
             AnyView(TabContentHost(engine: input.engine, model: model, dialog: input.$dialog,
                                   openFolderPanel: input.openFolderPanel)
-                .environment(\.locale, Localization.shared.locale))
+                .environment(\.locale, Localization.shared.locale)
+                .applyHoverHelpPreference())
         }
 
         func activate(_ input: CachedTabContent, in container: TabContentContainerView) {

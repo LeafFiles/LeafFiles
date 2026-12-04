@@ -3,6 +3,50 @@ import Combine
 import Darwin
 import Foundation
 
+struct PathSuggestion: Identifiable, Hashable {
+    let path: String
+    let name: String
+    let isDirectory: Bool
+    var id: String { path }
+
+    static func matches(for text: String, relativeTo directory: URL, foldersOnly: Bool = false,
+                        showHidden: Bool = false) -> [Self] {
+        guard let url = FolderPickerModel.resolvePath(text, relativeTo: directory) else { return [] }
+        let parent = text.hasSuffix("/") ? url : url.deletingLastPathComponent()
+        let fragment = text.hasSuffix("/") ? "" : url.lastPathComponent
+        let options: FileManager.DirectoryEnumerationOptions = showHidden || (foldersOnly && fragment.hasPrefix(".")) ? [] : [.skipsHiddenFiles]
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: parent.resolvingSymlinksInPath(),
+                                                        includingPropertiesForKeys: [.isDirectoryKey], options: options) else { return [] }
+        var matches: [(url: URL, rank: Int)] = []
+        for entry in entries {
+            if Task.isCancelled { return [] }
+            let name = entry.lastPathComponent
+            if fragment.isEmpty || name.localizedStandardCompare(fragment) == .orderedSame {
+                matches.append((entry, 0))
+            } else if name.range(of: fragment, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil {
+                matches.append((entry, 1))
+            } else if foldersOnly && name.localizedStandardContains(fragment) {
+                matches.append((entry, 2))
+            }
+        }
+        matches.sort { left, right in
+            if left.rank != right.rank { return left.rank < right.rank }
+            return left.url.lastPathComponent.localizedStandardCompare(right.url.lastPathComponent) == .orderedAscending
+        }
+        var result: [Self] = []
+        for (entry, _) in matches {
+            if Task.isCancelled { return [] }
+            if foldersOnly && !FSEngine.isSidebarFolder(entry) { continue }
+            let name = entry.lastPathComponent
+            let isDirectory = foldersOnly || (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            result.append(Self(path: parent.appendingPathComponent(name, isDirectory: isDirectory).path, name: name, isDirectory: isDirectory))
+            if result.count == 10 { break }
+        }
+        return result
+    }
+}
+
 /// A separate browser for the picker; navigating here never changes an open tab.
 @MainActor
 final class FolderPickerModel: ObservableObject {
@@ -10,6 +54,7 @@ final class FolderPickerModel: ObservableObject {
     @Published private(set) var folders: [URL] = []
     @Published var selectedPaths: Set<String> = []
     @Published var pathText = ""
+    @Published private(set) var pathSuggestions: [PathSuggestion] = []
     @Published var search = ""
     @Published var showHidden = false { didSet { if oldValue != showHidden { navigate(to: directory) } } }
     @Published private(set) var isLoading = false
@@ -18,9 +63,11 @@ final class FolderPickerModel: ObservableObject {
     @Published var errorMessage: String?
     private var generation = UUID()
     private var loadTask: Task<Void, Never>?
+    private var suggestionTask: Task<Void, Never>?
 
     var isWorking: Bool { isLoading || isCreating }
-    var canCreateFolder: Bool { canChooseDirectory && !isWorking && FileManager.default.isWritableFile(atPath: directory.path) }
+    var canUseDisplayedDirectory: Bool { canChooseDirectory && !isWorking && pathText == directory.path }
+    var canCreateFolder: Bool { canUseDisplayedDirectory && FileManager.default.isWritableFile(atPath: directory.path) }
 
     init(initialDirectory: URL?) {
         let home = FileSystemService.realHomeDirectory()
@@ -63,7 +110,32 @@ final class FolderPickerModel: ObservableObject {
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
+    func editPath(_ text: String) {
+        dismissSuggestions()
+        pathText = text
+        errorMessage = nil
+        guard !text.isEmpty else { return }
+        let base = directory
+        let hidden = showHidden
+        suggestionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do { try await Task.sleep(nanoseconds: 120_000_000) } catch { return }
+            let matches = PathSuggestion.matches(for: text, relativeTo: base, foldersOnly: true, showHidden: hidden)
+            await self?.showSuggestions(matches, for: text, relativeTo: base)
+        }
+    }
+
+    private func showSuggestions(_ matches: [PathSuggestion], for text: String, relativeTo base: URL) {
+        guard !Task.isCancelled, pathText == text, directory == base else { return }
+        pathSuggestions = matches
+    }
+
+    func dismissSuggestions() {
+        suggestionTask?.cancel()
+        pathSuggestions = []
+    }
+
     func openPath() {
+        dismissSuggestions()
         guard let target = Self.resolvePath(pathText, relativeTo: directory) else {
             errorMessage = L("folderPicker.invalid", "请选择可读取的本地文件夹。")
             return
@@ -93,7 +165,7 @@ final class FolderPickerModel: ObservableObject {
     /// Only navigate after a successful creation for the same browsing request.
     /// Dismissing or navigating while a worker finishes cannot reopen the picker.
     func createFolder(named name: String) async -> Bool {
-        guard canChooseDirectory, !isWorking else { return false }
+        guard canUseDisplayedDirectory else { return false }
         let parent = directory
         let request = generation
         isCreating = true
@@ -114,6 +186,9 @@ final class FolderPickerModel: ObservableObject {
     }
 
     func navigate(to target: URL) {
+        let target = target.standardizedFileURL
+        dismissSuggestions()
+        pathText = target.path
         guard target.isFileURL, target.pathExtension.lowercased() != "app" else {
             errorMessage = L("folderPicker.invalid", "请选择可读取的本地文件夹。")
             return
@@ -121,7 +196,6 @@ final class FolderPickerModel: ObservableObject {
         loadTask?.cancel()
         let request = UUID()
         generation = request
-        let target = target.standardizedFileURL
         let hidden = showHidden
         isLoading = true
         errorMessage = nil
@@ -140,17 +214,19 @@ final class FolderPickerModel: ObservableObject {
             case .success(let listing):
                 self.canChooseDirectory = true
                 self.directory = listing.0
-                self.pathText = listing.0.path
+                if self.pathText == target.path { self.pathText = listing.0.path }
+                else { self.editPath(self.pathText) }
                 self.folders = listing.1
                 self.selectedPaths = []
                 self.search = ""
             case .failure(let error):
+                if target.path == self.directory.path { self.canChooseDirectory = false }
                 self.errorMessage = error.localizedDescription
             }
         }
     }
 
-    func cancelLoading() { loadTask?.cancel(); generation = UUID() }
+    func cancelLoading() { dismissSuggestions(); loadTask?.cancel(); generation = UUID() }
 }
 
 /// A folder-only request owned by the initiating model/window.
@@ -158,5 +234,6 @@ struct FolderPickerRequest: Identifiable {
     let id = UUID()
     let title: String
     let initialDirectory: URL?
+    var actionTitle: String? = nil
     let onSelect: (URL) -> Void
 }

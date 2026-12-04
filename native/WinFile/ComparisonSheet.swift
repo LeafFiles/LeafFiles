@@ -116,10 +116,10 @@ struct ComparisonSheet: View {
                         if checked { chosen.insert(row.id) } else { chosen.remove(row.id) }
                     })).labelsHidden().toggleStyle(.checkbox)
                         .disabled(model.busy || model.snapshot == nil || !(row.canVerify || row.canCopy(reverse: reverse)))
-                    Text(row.path.isEmpty ? "/" : row.path).lineLimit(1).truncationMode(.middle).help(row.path)
+                    Text(row.path.isEmpty ? "/" : row.path).lineLimit(1).truncationMode(.middle).leafHelp(row.path)
                     Spacer()
                     Text(row.status.title).foregroundStyle(.secondary)
-                    if !row.detail.isEmpty { Image(systemName: "info.circle").help(row.detail).accessibilityLabel(row.detail) }
+                    if !row.detail.isEmpty { Image(systemName: "info.circle").leafHelp(row.detail).accessibilityLabel(row.detail) }
                 }
             }
             HStack {
@@ -135,7 +135,7 @@ struct ComparisonSheet: View {
             Divider()
             HStack {
                 Text(source.path + " → " + destination.path).lineLimit(1).truncationMode(.middle)
-                    .help(source.path + " → " + destination.path)
+                    .leafHelp(source.path + " → " + destination.path)
                 Button { reverse.toggle(); chosen.removeAll() } label: {
                     Label(L("compare.reverse", "交换方向"), systemImage: "arrow.left.arrow.right")
                 }

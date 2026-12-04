@@ -3,6 +3,7 @@
 #
 #   ./native/build_native.sh                # 构建并安装到 /Applications（启动台可见）
 #   ./native/build_native.sh --in-place     # 只构建到项目目录，不安装
+#   ./native/build_native.sh --preview      # 在 dist 生成 3.0 预览应用及 ZIP
 #
 # 本地使用形态：未沙盒，可直接访问整个磁盘。
 set -euo pipefail
@@ -13,20 +14,29 @@ NAME="WinFile"
 APP_NAME="LeafFiles"
 SRC="$ROOT/native/WinFile"
 BUILD="$ROOT/native/native-build"
-OUTPUT_APP="$ROOT/$APP_NAME.app"
 # Assemble/sign away from synced Documents folders, whose FinderInfo attributes
 # can reappear during signing and invalidate a release archive.
 APP_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/winfile-build.XXXXXX")"
-APP="$APP_STAGE/$APP_NAME.app"
 INSTALL_DIR="/Applications"
 OPT=-O
+PREVIEW=false
 
 for arg in "$@"; do
   case "$arg" in
     --in-place) INSTALL_DIR="" ;;
     --quick) OPT=-Onone ;;
+    --preview) PREVIEW=true ;;
   esac
 done
+OUTPUT_DIR="$ROOT"
+if $PREVIEW; then
+  APP_NAME="LeafFiles 3.0 Preview"
+  OUTPUT_DIR="$ROOT/dist"
+  BUILD="$BUILD/preview"
+  INSTALL_DIR=""
+fi
+APP="$APP_STAGE/$APP_NAME.app"
+OUTPUT_APP="$OUTPUT_DIR/$APP_NAME.app"
 SPARKLE_SDK="$("$ROOT/native/prepare_sparkle.sh")"
 MTP_SDK="$("$ROOT/native/build_mtp_helper.sh")"
 
@@ -87,6 +97,19 @@ cp "$ROOT/native/vendor/sparkle/LICENSE" "$APP/Contents/Resources/ThirdParty/Spa
 cp "$BUILD/$NAME-universal" "$APP/Contents/MacOS/$NAME"
 chmod +x "$APP/Contents/MacOS/$NAME"
 cp "$ROOT/native/Info.plist" "$APP/Contents/Info.plist"
+if $PREVIEW; then
+  info="$APP/Contents/Info.plist"
+  /usr/bin/plutil -replace CFBundleIdentifier -string local.winfile.mac.preview "$info"
+  /usr/bin/plutil -replace CFBundleDisplayName -string "$APP_NAME" "$info"
+  /usr/bin/plutil -replace CFBundleName -string "$APP_NAME" "$info"
+  /usr/bin/plutil -replace CFBundleShortVersionString -string 3.0.0 "$info"
+  /usr/bin/plutil -replace CFBundleVersion -string 41 "$info"
+  # A side-by-side design preview owns its preferences, not the release's Finder
+  # services, archive declarations or Sparkle feed.
+  for key in NSServices CFBundleDocumentTypes UTImportedTypeDeclarations UTExportedTypeDeclarations SUFeedURL NSDockTilePlugIn; do
+    /usr/bin/plutil -remove "$key" "$info"
+  done
+fi
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist" >/dev/null
 # Preserve the classic icon for the runtime Dock option; use the green icon
@@ -131,8 +154,8 @@ for lproj in "$ROOT/native/Resources"/*.lproj; do
   fi
   # 应用名本地化（Dock / 菜单栏显示）
   printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' \
-    "LeafFiles" \
-    "LeafFiles" > "$APP/Contents/Resources/$name/InfoPlist.strings"
+    "$APP_NAME" \
+    "$APP_NAME" > "$APP/Contents/Resources/$name/InfoPlist.strings"
   /usr/bin/plutil -convert binary1 "$APP/Contents/Resources/$name/InfoPlist.strings"
   if [ -f "$lproj/ServicesMenu.strings" ]; then
     /usr/bin/plutil -lint "$lproj/ServicesMenu.strings" >/dev/null
@@ -198,8 +221,13 @@ echo "== 6/6 校验 =="
 /usr/bin/codesign --verify --deep --strict --verbose=1 "$APP"
 # Keep a clean verified source for release packaging, plus the customary local copy.
 printf '%s\n' "$APP" > "$BUILD/last-built-app-path"
+mkdir -p "$OUTPUT_DIR"
 rm -rf "$OUTPUT_APP"
 /usr/bin/ditto --noextattr --norsrc "$APP" "$OUTPUT_APP"
+if $PREVIEW; then
+  # Package the signed staging copy before Finder can annotate the local copy.
+  /usr/bin/ditto -c -k --keepParent --noextattr --norsrc "$APP" "$OUTPUT_DIR/LeafFiles-3.0-preview.zip"
+fi
 echo
 echo "构建完成: $APP"
 du -sh "$APP"

@@ -60,8 +60,7 @@ final class FileOperationHistory: ObservableObject {
         for move in moves.reversed() {
             do {
                 guard move.stillExists else { throw FSError.notFound(move.current) }
-                guard !FileManager.default.fileExists(atPath: move.original.path) else { throw FSError.nameExists(move.original.lastPathComponent) }
-                try FileManager.default.moveItem(at: move.current, to: move.original)
+                try FSEngine.moveWithoutReplacing(from: move.current, to: move.original)
             } catch { remaining.insert(move, at: 0); errors.append("\(move.current.lastPathComponent): \(error.localizedDescription)") }
         }
         return (remaining, errors)

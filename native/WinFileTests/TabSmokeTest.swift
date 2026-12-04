@@ -7,6 +7,18 @@ import Combine
 import Foundation
 import SwiftUI
 
+/// Tags real row geometry only in the shortcut smoke test. The marker never handles a mouse event.
+struct ColumnRowTestMarker: NSViewRepresentable {
+    static let enabled = CommandLine.arguments.contains("--selftest-file-shortcuts")
+    let itemID: String
+    final class Marker: NSView {
+        var itemID = ""
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.itemID = itemID }
+}
+
 @MainActor
 enum TabSmokeTest {
 
@@ -27,6 +39,10 @@ enum TabSmokeTest {
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             try fm.createDirectory(at: other, withIntermediateDirectories: false)
+            let config = folder.appendingPathComponent("src/deepagent/config", isDirectory: true)
+            try fm.createDirectory(at: config, withIntermediateDirectories: true)
+            try fm.createDirectory(at: config.deletingLastPathComponent().appendingPathComponent("core"), withIntermediateDirectories: false)
+            try Data().write(to: config.appendingPathComponent("Column child.txt"))
         } catch {
             check("创建快捷键测试目录：\(error.localizedDescription)", false)
             return false
@@ -95,6 +111,98 @@ enum TabSmokeTest {
             if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
             await pump(0.3)
         }
+
+        func clickColumnRow(_ url: URL) async -> Bool {
+            let id = FileItem.canonicalID(for: url)
+            func clickPoint(in view: NSView) -> NSPoint? {
+                guard !view.isHidden else { return nil }
+                if let marker = view as? ColumnRowTestMarker.Marker, marker.itemID == id {
+                    var ancestor: NSView? = marker
+                    var rect = marker.convert(marker.bounds, to: host)
+                    var table: NSTableView?
+                    while let node = ancestor {
+                        rect = rect.intersection(node.convert(node.visibleRect, to: host))
+                        if let owner = node as? NSTableView { table = owner }
+                        ancestor = node.superview
+                    }
+                    guard !rect.isEmpty, let table else { return nil }
+                    let center = NSPoint(x: rect.midX, y: rect.midY)
+                    guard let hit = host.hitTest(host.convert(center, to: host.superview)),
+                          hit === table || hit.isDescendant(of: table) else { return nil }
+                    return host.convert(center, to: nil)
+                }
+                for child in view.subviews {
+                    if let point = clickPoint(in: child) { return point }
+                }
+                return nil
+            }
+            var target: NSPoint?
+            for _ in 0..<30 {
+                if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+                if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+                if let point = clickPoint(in: host) {
+                    let screen = window.convertPoint(toScreen: point)
+                    if NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) != window.windowNumber {
+                        window.orderFrontRegardless()
+                    } else {
+                        // NSTableView uses the live pointer to distinguish a click from a drag.
+                        let quartz = CGPoint(x: screen.x, y: CGDisplayBounds(CGMainDisplayID()).height - screen.y)
+                        guard CGWarpMouseCursorPosition(quartz) == .success else { return false }
+                        await pump(0.05)
+                        let actual = window.mouseLocationOutsideOfEventStream
+                        if window.isKeyWindow, NSApp.isActive, clickPoint(in: host) == point,
+                           NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == window.windowNumber,
+                           abs(actual.x - point.x) <= 1, abs(actual.y - point.y) <= 1 {
+                            target = point
+                            break
+                        }
+                    }
+                }
+                await pump(0.05)
+            }
+            guard let point = target else {
+                lines.append("  测试窗口前台未稳定命中分栏项目 " + url.lastPathComponent)
+                return false
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { return false }
+                NSApp.postEvent(event, atStart: false)
+            }
+            for _ in 0..<30 {
+                if !model.isBusy, isShowing(url.deletingLastPathComponent()), model.selectedIDs == [id] { return true }
+                await pump(0.05)
+            }
+            lines.append("  点击 " + url.lastPathComponent + " 后选中 " + model.selectedItems.map(\.name).joined(separator: ", "))
+            return false
+        }
+
+        model.layout = .columns
+        await pump(0.4)
+        let src = folder.appendingPathComponent("src", isDirectory: true)
+        let deep = src.appendingPathComponent("deepagent", isDirectory: true)
+        let config = deep.appendingPathComponent("config", isDirectory: true)
+        let cursorBeforeColumnClicks = CGEvent(source: nil)?.location
+        for (parent, name) in [(folder, "src"), (src, "deepagent")] {
+            let clicked = await clickColumnRow(parent.appendingPathComponent(name))
+            check("单击相邻分栏进入 " + name, clicked && isShowing(parent) && model.selectedItems.map(\.name) == [name])
+        }
+        model.selectFolder(deep)
+        await pump(0.4)
+        let pickedConfig = await clickColumnRow(config)
+        check("单击当前 deepagent 列中的 config 展开下一级", pickedConfig && isShowing(deep)
+              && model.selectedItems.map(\.name) == ["config"])
+        let pickedFile = await clickColumnRow(config.appendingPathComponent("Column child.txt"))
+        check("滚动后的最右列可单击选中文件", pickedFile && isShowing(config)
+              && model.selectedItems.map(\.name) == ["Column child.txt"])
+        let pickedAncestor = await clickColumnRow(config)
+        check("回点已高亮的 config 可重新操作其所在列", pickedAncestor && isShowing(deep)
+              && model.selectedItems.map(\.name) == ["config"])
+        let pickedSibling = await clickColumnRow(deep.appendingPathComponent("core"))
+        check("当前列直接切换同级 core 文件夹", pickedSibling && model.selectedItems.map(\.name) == ["core"])
+        if let cursorBeforeColumnClicks { CGWarpMouseCursorPosition(cursorBeforeColumnClicks) }
+        _ = await selectFolderFixture()
 
         model.layout = .details
         await pump(0.25)
@@ -220,7 +328,85 @@ enum TabSmokeTest {
             }
         }
         check("实际比较窗口选中差异、预览、补拷并显示传输结果", await testComparisonSheet(in: directory))
+        await testSplitTransfers(in: directory, window: window, engine: engine, check: check)
         return passed
+    }
+
+    private static func testSplitTransfers(in directory: URL, window: NSWindow, engine: FSEngine,
+                                           check: (String, Bool) -> Void) async {
+        let fm = FileManager.default
+        let left = directory.appendingPathComponent("First/Delivery", isDirectory: true)
+        let right = directory.appendingPathComponent("Second/Delivery", isDirectory: true)
+        let outgoing = left.appendingPathComponent("outgoing.txt"), incoming = right.appendingPathComponent("incoming.txt")
+        let copyBytes = Data("left to right".utf8), moveBytes = Data("right to left".utf8)
+        do {
+            try fm.createDirectory(at: left, withIntermediateDirectories: true)
+            try fm.createDirectory(at: right, withIntermediateDirectories: true)
+            try copyBytes.write(to: outgoing)
+            try moveBytes.write(to: incoming)
+        } catch { check("创建两个同名分栏目录", false); return }
+
+        let manager = TabManager(engine: engine, startDirectory: left)
+        let leftTab = manager.activeTab, rightTab = manager.newTab(startDirectory: right, activate: false)
+        window.contentView = NSHostingView(rootView: MainView(engine: engine, skipAutoNavigation: true,
+                                                              existingManager: manager, initialSplit: true))
+        window.makeKeyAndOrderFront(nil)
+        func waitFor(_ condition: () -> Bool) async -> Bool {
+            for _ in 0..<60 {
+                if condition() { return true }
+                await pump(0.05)
+            }
+            return condition()
+        }
+        func press(_ id: String, destination: String) async -> Bool {
+            // The system AX API activates SwiftUI's accessibility tree for this window.
+            // Accessing NSHostingView.accessibilityChildren directly can return an empty list.
+            let app = AXUIElementCreateApplication(getpid())
+            func value(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+                var result: CFTypeRef?
+                return AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success ? result : nil
+            }
+            func findButton(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+                guard depth < 40 else { return nil }
+                if value(element, kAXIdentifierAttribute) as? String == id {
+                    let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+                    if labels.contains(where: { (value(element, $0) as? String)?.contains(destination) == true }) { return element }
+                }
+                for child in value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+                    if let button = findButton(child, depth: depth + 1) { return button }
+                }
+                return nil
+            }
+            return await waitFor {
+                guard let windows = value(app, kAXWindowsAttribute) as? [AXUIElement],
+                      let focused = windows.first(where: { value($0, kAXMainAttribute) as? Bool == true }),
+                      let button = findButton(focused), value(button, kAXEnabledAttribute) as? Bool == true else { return false }
+                return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+            }
+        }
+        func finished(_ mode: FSEngine.TransferMode, from source: URL, to folder: URL) -> Bool {
+            guard let job = LocalTransferCenter.shared.jobs.last, case .files(let request) = job.work,
+                  job.outcome?.completed.count == 1, job.outcome?.failures.isEmpty == true else { return false }
+            return request.mode == mode && request.urls.map { FileItem.canonicalID(for: $0) } == [FileItem.canonicalID(for: source)]
+                && request.destination.resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path
+        }
+        guard await waitFor({ manager.isVisible(rightTab.model) && !leftTab.model.isBusy && !rightTab.model.isBusy }) else {
+            check("打开同名目录的左右分栏", false); return
+        }
+        leftTab.model.selectedIDs = [FileItem.canonicalID(for: outgoing)]
+        let copied = right.appendingPathComponent(outgoing.lastPathComponent)
+        let copyPressed = await press("split.copyToOther", destination: "Second/Delivery")
+        let copyFinished = await waitFor { finished(.copy, from: outgoing, to: right) && !leftTab.model.isBusy && !rightTab.model.isBusy }
+        check("点击分栏复制后，对栏收到完整内容，来源仍在", copyPressed && copyFinished
+              && (try? Data(contentsOf: outgoing)) == copyBytes && (try? Data(contentsOf: copied)) == copyBytes)
+
+        manager.select(rightTab)
+        rightTab.model.selectedIDs = [FileItem.canonicalID(for: incoming)]
+        let moved = left.appendingPathComponent(incoming.lastPathComponent)
+        let movePressed = await press("split.moveToOther", destination: "First/Delivery")
+        let moveFinished = await waitFor { finished(.move, from: incoming, to: left) }
+        check("切换活动栏后点击移动，文件反向抵达且原位置已清空", movePressed && moveFinished && !fm.fileExists(atPath: incoming.path)
+              && (try? Data(contentsOf: moved)) == moveBytes && (try? Data(contentsOf: copied)) == copyBytes)
     }
 
 /// Exercise selection, preview, submission and results using actual window mouse events.
@@ -286,9 +472,11 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
         await click(copy)
         for _ in 0..<30 {
             await pump(0.1)
-            if let outcome = LocalTransferCenter.shared.jobs.last?.outcome, outcome.completed.count == 1,
+            if let job = LocalTransferCenter.shared.jobs.last, job.outcome?.completed.count == 1,
+               case .missing(let request) = job.work, request.source.path == left.path,
+               request.target.path == right.path,
                let view = window.attachedSheet?.contentView,
-               descendants(NSTextField.self, under: view).contains(where: { $0.stringValue == right.path }) {
+               descendants(NSTextField.self, under: view).contains(where: { $0.stringValue == job.routeDescription }) {
                 return (try? Data(contentsOf: b.appendingPathComponent("asset.txt"))) == Data("delivery".utf8)
             }
         }

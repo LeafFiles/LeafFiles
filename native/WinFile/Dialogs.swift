@@ -284,7 +284,7 @@ struct OpenWithSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(app.path)
+        .leafHelp(app.path)
         .accessibilityAddTraits(app == selected ? .isSelected : [])
     }
 

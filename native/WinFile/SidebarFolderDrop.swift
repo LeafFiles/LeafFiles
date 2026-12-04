@@ -5,12 +5,17 @@ import UniformTypeIdentifiers
 /// Shared URL representation for drags from WinFile and other macOS file managers.
 enum SidebarFolderDrop {
     private static let localDragType = "local.leaffiles.internal-file-drag"
-    private static var draggedURL: URL?
-    static var currentDraggedURL: URL? { draggedURL }
     private(set) static var currentDraggedURLs: [URL] = []
     private static var draggedParent: URL?
     private static var checkedDirectory: URL?
     private static var checkedDirectoryMatches = false
+    private struct FeedbackKey: Equatable {
+        let current: URL
+        let folder: URL?
+        let localCount: Int?
+        let canArrange: Bool
+    }
+    private static var cachedFeedback: (FeedbackKey, FileDropFeedback)?
 
     @MainActor static func provider(for url: URL, customPreview: Bool = false, isDirectory: Bool = false) -> NSItemProvider? {
         guard url.isFileURL else { return nil }
@@ -26,14 +31,15 @@ enum SidebarFolderDrop {
     }
 
     private static func rememberSource(_ url: URL) {
-        draggedURL = url
         currentDraggedURLs = [url]
         draggedParent = url.deletingLastPathComponent().standardizedFileURL
         checkedDirectory = nil
+        cachedFeedback = nil
     }
 
     static func rememberAdditionalSources(_ urls: [URL]) {
         currentDraggedURLs.append(contentsOf: urls.filter(\.isFileURL))
+        cachedFeedback = nil
     }
 
     @MainActor static func nativePasteboardItem(for item: FileItem) -> NSPasteboardItem? {
@@ -75,26 +81,14 @@ enum SidebarFolderDrop {
             info.itemProviders(for: [.fileURL]).contains { $0.registeredTypeIdentifiers.contains(localDragType) }
     }
 
-    static func isMovingToFolder(_ info: DropInfo, currentDirectory: URL, destination: URL?) -> Bool {
-        guard let destination else { return false }
-        return isMovingToFolder(info, currentDirectory: currentDirectory, destination: destination)
-    }
-
-    static func isMovingToFolder(_ info: DropInfo, currentDirectory: URL, destination: URL) -> Bool {
-        let isMove: Bool
-        if case .move = operation(for: info, currentDirectory: currentDirectory) { isMove = true }
-        else { isMove = false }
-        return isMovingToFolder(source: draggedURL, destination: destination, isMove: isMove)
-    }
-
-    static func isMovingToFolder(source: URL?, destination: URL, isMove: Bool) -> Bool {
-        guard isMove, let source else { return false }
-        return FileItem.canonicalID(for: source) != FileItem.canonicalID(for: destination)
-    }
-
-    static func isMovingToFolder(destination: URL?, isMove: Bool) -> Bool {
-        guard let destination else { return false }
-        return isMovingToFolder(source: draggedURL, destination: destination, isMove: isMove)
+    static func feedback(current: URL, folder: URL?, localCount: Int?, canArrange: Bool = false) -> FileDropFeedback {
+        let key = FeedbackKey(current: current, folder: folder, localCount: localCount, canArrange: canArrange)
+        if let cachedFeedback, cachedFeedback.0 == key { return cachedFeedback.1 }
+        let known = localCount == currentDraggedURLs.count && !currentDraggedURLs.isEmpty
+        let feedback = FileDropFeedback(current: current, folder: folder, sources: known ? currentDraggedURLs : nil,
+                                        canArrange: canArrange)
+        cachedFeedback = (key, feedback)
+        return feedback
     }
 
     static func load(_ providers: [NSItemProvider], completion: @escaping ([URL], Int) -> Void) {
@@ -141,6 +135,46 @@ enum FileDropPolicy {
         }
         return localCount == 0 ? .copy : .mixed
     }
+}
+
+/// The external provider's URLs are only known after release. Keep that preview neutral.
+struct FileDropFeedback: Equatable {
+    enum Kind { case destination, move, copy, arrange, unchanged, mixed }
+    let destination: URL
+    let kind: Kind
+
+    init(current: URL, folder: URL?, sources: [URL]?, canArrange: Bool = false) {
+        destination = folder ?? current
+        guard let sources, !sources.isEmpty else { kind = .destination; return }
+        switch FileDropPolicy.action(for: sources, currentDirectory: current, destination: destination) {
+        case .move: kind = .move
+        case .copy: kind = .copy
+        case .mixed: kind = .mixed
+        case .ignore:
+            let canPlaceIcon = canArrange && folder == nil && sources.count == 1
+                && FileItem.canonicalID(for: sources[0].deletingLastPathComponent()) == FileItem.canonicalID(for: current)
+            kind = canPlaceIcon ? .arrange : .unchanged
+        }
+    }
+
+    var label: String {
+        let name = destination.lastPathComponent.isEmpty ? "/" : destination.lastPathComponent
+        switch kind {
+        case .destination: return L("drop.destination", "目标：%@", name)
+        case .move: return L("review.drop.move", "移动到「%@」", name)
+        case .copy: return L("review.drop.copy", "复制到「%@」", name)
+        case .arrange: return L("review.drop.arrange", "调整图标位置")
+        case .unchanged: return L("review.drop.unchanged", "保留原位")
+        case .mixed: return L("operation.dropMixedSources", "请分别拖放当前目录和其他目录的文件。")
+        }
+    }
+}
+
+struct FileListDropHover {
+    var folder: FileDropFeedback?
+    var folderOwner: UUID?
+    var background: FileDropFeedback?
+    var visible: FileDropFeedback? { folder ?? background }
 }
 
 /// A hit-test-transparent in-window preview follows the drag, with scissors
@@ -348,13 +382,17 @@ final class DragMoveIndicator {
 struct FileFolderDrop: ViewModifier {
     let item: FileItem
     let model: BrowserModel
+    let directory: URL?
+    @Binding var hover: FileListDropHover
     @State private var isLocalMove = false
     @State private var isMoveDestination = false
+    @State private var hoverID = UUID()
 
     @ViewBuilder func body(content: Content) -> some View {
-        if item.isDirectory && !item.isBundle && item.url.isFileURL, let current = model.currentDirectory {
+        if item.isDirectory && !item.isBundle && item.url.isFileURL, let current = directory {
             content.onDrop(of: [.fileURL], delegate: FolderTargetDropDelegate(model: model, current: current,
-                destination: item.url, isLocalMove: $isLocalMove, isMoveDestination: $isMoveDestination))
+                destination: item.url, hoverID: hoverID, isLocalMove: $isLocalMove, isMoveDestination: $isMoveDestination, hover: $hover))
+                .background(hover.folder?.destination == item.url ? Color.accentColor.opacity(0.16) : .clear)
         } else { content }
     }
 }
@@ -363,20 +401,31 @@ struct FolderTargetDropDelegate: DropDelegate {
     let model: BrowserModel
     let current: URL
     let destination: URL
+    let hoverID: UUID
     @Binding var isLocalMove: Bool
     @Binding var isMoveDestination: Bool
+    @Binding var hover: FileListDropHover
 
     func dropEntered(info: DropInfo) {
         let operation = SidebarFolderDrop.operation(for: info, currentDirectory: current)
         let moving: Bool
         if case .move = operation { moving = true } else { moving = false }
         if isLocalMove != moving { isLocalMove = moving }
-        let show = SidebarFolderDrop.isMovingToFolder(info, currentDirectory: current, destination: destination)
+        let count = SidebarFolderDrop.isLocal(info) ? info.itemProviders(for: [.fileURL]).count : nil
+        let feedback = SidebarFolderDrop.feedback(current: current, folder: destination, localCount: count)
+        hover.folderOwner = hoverID
+        hover.folder = feedback
+        let show = feedback.kind == .move
         if isMoveDestination != show { isMoveDestination = show }
         DragMoveIndicator.shared.setVisible(show)
     }
     func dropExited(info: DropInfo) {
-        DragMoveIndicator.shared.setVisible(false)
+        // Adjacent table cells may receive enter before the previous cell receives exit.
+        if hover.folderOwner == hoverID {
+            hover.folderOwner = nil
+            hover.folder = nil
+            DragMoveIndicator.shared.setVisible(false)
+        }
         if isMoveDestination { isMoveDestination = false }
         if isLocalMove { isLocalMove = false }
     }
@@ -386,6 +435,7 @@ struct FolderTargetDropDelegate: DropDelegate {
         return DropProposal(operation: isLocalMove ? .move : .copy)
     }
     func performDrop(info: DropInfo) -> Bool {
+        hover = FileListDropHover()
         DragPreviewGeometry.shared.restoreSourceIcon()
         if isMoveDestination { isMoveDestination = false }
         if isLocalMove { isLocalMove = false }
@@ -400,17 +450,22 @@ struct FolderTargetDropDelegate: DropDelegate {
 
 struct FileListDropDelegate: DropDelegate {
     let model: BrowserModel
-    @Binding var isTargeted: Bool
+    let directory: URL?
+    @Binding var hover: FileListDropHover
 
-    func dropEntered(info: DropInfo) { isTargeted = true }
-    func dropExited(info: DropInfo) { isTargeted = false }
+    func dropEntered(info: DropInfo) {
+        guard let directory, directory.isFileURL else { return }
+        let count = SidebarFolderDrop.isLocal(info) ? info.itemProviders(for: [.fileURL]).count : nil
+        hover.background = SidebarFolderDrop.feedback(current: directory, folder: nil, localCount: count)
+    }
+    func dropExited(info: DropInfo) { hover.background = nil }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: SidebarFolderDrop.operation(for: info, currentDirectory: model.currentDirectory))
+        DropProposal(operation: SidebarFolderDrop.operation(for: info, currentDirectory: directory))
     }
     func performDrop(info: DropInfo) -> Bool {
-        isTargeted = false
-        guard let directory = model.currentDirectory else {
+        hover = FileListDropHover()
+        guard let directory else {
             DragPreviewGeometry.shared.restoreSourceIcon()
             return false
         }

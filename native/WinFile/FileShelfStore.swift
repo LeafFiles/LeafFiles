@@ -7,8 +7,21 @@ struct FileShelfEntry: Codable, Hashable, Identifiable {
     let inode: UInt64
     let device: UInt64
     let volumeUUID: String?
+    var collectionID: UUID?
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }
+
+    // Shelf organization never changes the file reference captured by an in-flight action.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.path == rhs.path && lhs.inode == rhs.inode && lhs.device == rhs.device && lhs.volumeUUID == rhs.volumeUUID
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(path)
+        hasher.combine(inode)
+        hasher.combine(device)
+        hasher.combine(volumeUUID)
+    }
 
     init?(_ url: URL) {
         guard url.isFileURL, url.path != "/" else { return nil }
@@ -89,6 +102,16 @@ struct FileShelfEntry: Codable, Hashable, Identifiable {
     }
 }
 
+struct FileShelfCollection: Codable, Identifiable, Equatable {
+    let id: UUID
+    var name: String
+}
+
+enum FileShelfScope: Hashable {
+    case all, ungrouped, collection(UUID)
+    var collectionID: UUID? { if case .collection(let id) = self { return id }; return nil }
+}
+
 @MainActor
 final class FileShelfStore: ObservableObject {
     struct AddResult: Equatable {
@@ -112,8 +135,10 @@ final class FileShelfStore: ObservableObject {
     static let shared = FileShelfStore()
     nonisolated static let limit = 200
     private static let storageKey = "FileShelf.References.v1"
+    private static let collectionsKey = "FileShelf.Collections.v1"
     private let defaults: UserDefaults
     @Published private(set) var entries: [FileShelfEntry]
+    @Published private(set) var collections: [FileShelfCollection]
     @Published private(set) var unavailable: Set<String> = []
     @Published private(set) var isRefreshing = false
     @Published var message: String?
@@ -124,16 +149,70 @@ final class FileShelfStore: ObservableObject {
         self.defaults = defaults
         let data = defaults.data(forKey: Self.storageKey) ?? Data()
         let restored = (try? JSONDecoder().decode([FileShelfEntry].self, from: data)) ?? []
+        let groups = defaults.data(forKey: Self.collectionsKey)
+            .flatMap { try? JSONDecoder().decode([FileShelfCollection].self, from: $0) } ?? []
+        var groupIDs = Set<UUID>()
+        collections = groups.filter { !$0.name.isEmpty && groupIDs.insert($0.id).inserted }
         var paths = Set<String>()
-        entries = Array(restored.filter { $0.path.hasPrefix("/") && paths.insert($0.path).inserted }.prefix(Self.limit))
+        entries = restored.filter { $0.path.hasPrefix("/") && paths.insert($0.path).inserted }.prefix(Self.limit).map { entry in
+            var entry = entry
+            if let id = entry.collectionID, !groupIDs.contains(id) { entry.collectionID = nil }
+            return entry
+        }
         unavailable = Set(entries.map(\.id))
         refresh()
     }
 
-    func matchingEntries(_ query: String) -> [FileShelfEntry] {
+    func matchingEntries(_ query: String, in scope: FileShelfScope = .all) -> [FileShelfEntry] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return entries }
-        return entries.filter { $0.url.lastPathComponent.localizedStandardContains(term) }
+        return entries.filter { entry in
+            (scope == .all || entry.collectionID == scope.collectionID) &&
+                (term.isEmpty || entry.url.lastPathComponent.localizedStandardContains(term))
+        }
+    }
+
+    func collectionNameError(_ input: String, except id: UUID? = nil) -> String? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return L("shelf.collection.nameRequired", "请输入分组名称。") }
+        if collections.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+            return L("shelf.collection.duplicate", "已有同名分组，请换一个名称。")
+        }
+        return nil
+    }
+
+    @discardableResult
+    func createCollection(_ input: String, including selected: [FileShelfEntry] = []) -> UUID? {
+        guard collectionNameError(input) == nil else { return nil }
+        let group = FileShelfCollection(id: UUID(), name: input.trimmingCharacters(in: .whitespacesAndNewlines))
+        collections.append(group)
+        persistCollections()
+        assign(selected, to: group.id)
+        return group.id
+    }
+
+    func renameCollection(_ id: UUID, to input: String) {
+        guard collectionNameError(input, except: id) == nil, let index = collections.firstIndex(where: { $0.id == id }) else { return }
+        collections[index].name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        persistCollections()
+    }
+
+    func dissolveCollection(_ id: UUID) {
+        assign(entries.filter { $0.collectionID == id }, to: nil)
+        collections.removeAll { $0.id == id }
+        persistCollections()
+    }
+
+    func assign(_ selected: [FileShelfEntry], to id: UUID?) {
+        guard !selected.isEmpty, id == nil || collections.contains(where: { $0.id == id }) else { return }
+        let chosen = Set(selected)
+        var updated = entries
+        for index in updated.indices where chosen.contains(updated[index]) { updated[index].collectionID = id }
+        entries = updated
+        persist()
+    }
+
+    private func persistCollections() {
+        if let data = try? JSONEncoder().encode(collections) { defaults.set(data, forKey: Self.collectionsKey) }
     }
 
     func dragEntries(startingWith entry: FileShelfEntry, selection: Set<String>) -> [FileShelfEntry] {
@@ -144,7 +223,7 @@ final class FileShelfStore: ObservableObject {
         }
     }
 
-    func add(_ urls: [URL], unreadable: Int = 0, completion: ((AddResult) -> Void)? = nil) {
+    func add(_ urls: [URL], unreadable: Int = 0, in scope: FileShelfScope = .all, completion: ((AddResult) -> Void)? = nil) {
         guard !urls.isEmpty || unreadable > 0 else {
             completion?(AddResult(added: 0, skipped: 0))
             return
@@ -160,7 +239,9 @@ final class FileShelfStore: ObservableObject {
             var accepted = entries
             var rejected = unreadable + urls.count - resolved.count
             var added = Set<String>()
-            for entry in resolved {
+            let target = collections.first { $0.id == scope.collectionID }?.id
+            for var entry in resolved {
+                entry.collectionID = target
                 if let index = accepted.firstIndex(where: { $0.id == entry.id }) {
                     let previous = accepted[index]
                     let sameVolume: Bool
@@ -169,8 +250,10 @@ final class FileShelfStore: ObservableObject {
                     } else {
                         sameVolume = previous.device == entry.device
                     }
+                    if previous.inode == entry.inode && sameVolume {
+                        if scope != .ungrouped && target == nil { entry.collectionID = previous.collectionID }
+                    } else { added.insert(entry.id) }
                     accepted[index] = entry
-                    if previous.inode != entry.inode || !sameVolume { added.insert(entry.id) }
                 } else if accepted.count < Self.limit {
                     accepted.append(entry)
                     added.insert(entry.id)
@@ -252,7 +335,12 @@ final class FileShelfStore: ObservableObject {
     private func applyValidation(expired: Set<FileShelfEntry>, offline: Set<FileShelfEntry>,
                                  upgraded: [FileShelfEntry: FileShelfEntry]) {
         if !expired.isEmpty || !upgraded.isEmpty {
-            let updated = entries.compactMap { entry in expired.contains(entry) ? nil : (upgraded[entry] ?? entry) }
+            let updated = entries.compactMap { entry -> FileShelfEntry? in
+                if expired.contains(entry) { return nil }
+                guard var current = upgraded[entry] else { return entry }
+                current.collectionID = entry.collectionID
+                return current
+            }
             if updated != entries {
                 entries = updated
                 persist()

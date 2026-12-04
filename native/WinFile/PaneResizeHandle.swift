@@ -15,7 +15,7 @@ struct PaneResizeHandle: View {
     var body: some View {
         ZStack {
             PaneDividerSurface()
-                .help(L("layout.resizeHint", "拖动调整宽度，双击恢复默认"))
+                .leafHelp(L("layout.resizeHint", "拖动调整宽度，双击恢复默认"))
             ResizeCursorView()
             PaneToggleButton(pointsLeft: expandsToRight, title: collapseTitle,
                              identifier: expandsToRight ? "sidebar.collapse" : "inspector.collapse",
@@ -23,7 +23,7 @@ struct PaneResizeHandle: View {
         }
         .frame(width: PaneLayout.divider)
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 1)
+        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { value in
                 if dragStart == nil { dragStart = actualWidth }
                 preferredWidth = clamp((dragStart ?? actualWidth) + value.translation.width * (expandsToRight ? 1 : -1))
@@ -60,11 +60,15 @@ struct CollapsedPaneHandle: View {
 }
 
 private struct PaneDividerSurface: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-            Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
-        }
+        Rectangle()
+            .fill(InterfaceStyle.border.opacity(contrast == .increased ? 1 : 0.55))
+            .frame(width: contrast == .increased ? 1 : 1 / displayScale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(InterfaceStyle.chrome)
     }
 }
 
@@ -79,14 +83,15 @@ private struct PaneToggleButton: View {
         Button(action: action) {
             Image(systemName: pointsLeft ? "chevron.left" : "chevron.right")
                 .font(.system(size: 7, weight: .semibold))
-                .foregroundStyle(hovering ? Color.accentColor : Color.primary.opacity(0.65))
+                .foregroundStyle(hovering ? WorkspaceAppearance.ink : Color.secondary)
                 .frame(width: PaneLayout.divider, height: 32)
-                .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
+                .background(InterfaceStyle.chrome, in: Capsule())
+                .overlay(Capsule().strokeBorder(hovering ? WorkspaceAppearance.ink : InterfaceStyle.border))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(title)
+        .leafHelp(title)
         .accessibilityLabel(title)
         .accessibilityIdentifier(identifier)
     }

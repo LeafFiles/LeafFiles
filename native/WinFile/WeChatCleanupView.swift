@@ -96,7 +96,7 @@ struct CleanupMessageBanner: View {
             }
             Button(action: dismiss) { Image(systemName: "xmark") }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                .help(L("button.close", "关闭"))
+                .leafHelp(L("button.close", "关闭"))
                 .accessibilityLabel(L("cleanup.dismissResult", "关闭清理结果"))
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
@@ -143,7 +143,7 @@ struct SoftwareCleanupView: View {
                     SoftwareAnalysisButton(analysis: store.analysis) { showsAnalysis = true }
                     if store.isDiscoveringSoftware {
                         ProgressView().controlSize(.small)
-                            .help(L("software.finding", "正在查找软件…"))
+                            .leafHelp(L("software.finding", "正在查找软件…"))
                             .accessibilityLabel(L("software.finding", "正在查找软件…"))
                     }
                     if !store.isBaidu && !(store.isQQ && store.showsQQReceivedFiles) {
@@ -152,7 +152,7 @@ struct SoftwareCleanupView: View {
                             if showsAppData { store.refreshSelectedSoftware() }
                             else { store.refreshSoftwareChoices() }
                         } label: { Image(systemName: "arrow.clockwise") }
-                            .help(refreshTitle).accessibilityLabel(refreshTitle)
+                            .leafHelp(refreshTitle).accessibilityLabel(refreshTitle)
                             .disabled(store.busy || store.isDiscoveringSoftware || store.isMeasuringSoftwareData)
                     }
                 }
@@ -324,7 +324,7 @@ struct WeChatCleanupView: View {
                             Text(L("wechat.usage.bucket", "%@ · %d 项", FileItem.formatSize(bucket.bytes), bucket.count))
                                 .monospacedDigit().frame(width: 150, alignment: .trailing)
                         }.font(.caption)
-                    }.buttonStyle(.plain).help(L("wechat.usage.filter", "点击筛选此分组"))
+                    }.buttonStyle(.plain).leafHelp(L("wechat.usage.filter", "点击筛选此分组"))
                 }
             }.padding(.top, 6).disabled(operationInProgress)
         }
@@ -352,14 +352,15 @@ struct WeChatCleanupView: View {
     private var scanActions: some View {
         HStack(spacing: 8) {
             Button { showScanDetails.toggle() } label: { Image(systemName: "ellipsis.circle") }
-                .help(L("wechat.scanDetails", "扫描详情与占用分布"))
+                .leafHelp(L("wechat.scanDetails", "扫描详情与占用分布"))
                 .accessibilityLabel(L("wechat.scanDetails", "扫描详情与占用分布"))
             if operationInProgress { ProgressView().controlSize(.small) }
             if store.isScanning { Button(L("button.cancel", "取消")) { store.cancelScan() } }
             else {
                 Button { store.scan() } label: {
                     Label(store.hasScanned ? L("appData.rescan", "重新扫描") : L("wechat.startScan", "扫描微信附件"), systemImage: "arrow.clockwise")
-                }.buttonStyle(WorkspacePrimaryButton()).disabled(operationInProgress)
+                }.buttonStyle(.borderedProminent).controlSize(.large).tint(WorkspaceAppearance.ink)
+                    .disabled(operationInProgress)
             }
         }.fixedSize(horizontal: true, vertical: false)
     }
@@ -398,7 +399,7 @@ struct WeChatCleanupView: View {
                           systemImage: "line.3.horizontal.decrease.circle")
                 }
                 .popover(isPresented: $showAdvancedFilters, arrowEdge: .bottom) { advancedFilters }
-                .help(L("wechat.filters.advancedHint", "按账号、月份、来源、大小和修改时间筛选"))
+                .leafHelp(L("wechat.filters.advancedHint", "按账号、月份、来源、大小和修改时间筛选"))
             }
             if !store.activeFilters.isEmpty {
                 HStack(spacing: 8) {
@@ -519,7 +520,7 @@ struct WeChatCleanupView: View {
                 let category = FileCategory(rawValue: file.kind.rawValue) ?? .other
                 HStack(spacing: 8) {
                     WorkspaceFileGlyph(symbol: category.symbol, color: Color(nsColor: category.tint))
-                    Text(file.url.lastPathComponent).lineLimit(1).help(file.url.path)
+                    Text(file.url.lastPathComponent).lineLimit(1).leafHelp(file.url.path)
                 }
             }.width(min: 140, ideal: 240)
             TableColumn(L("inspector.type", "类型"), value: \WeChatFile.typeDescription, comparator: .localizedStandard) { file in Text(file.kind.title) }.width(min: 65, ideal: 85)
@@ -530,7 +531,7 @@ struct WeChatCleanupView: View {
                     Text(FileSystemService.abbreviate(file.url.deletingLastPathComponent())).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.link)
-                .help(L("action.openContainingFolder", "打开所在文件夹") + "\n" + file.url.deletingLastPathComponent().path)
+                .leafHelp(L("action.openContainingFolder", "打开所在文件夹") + "\n" + file.url.deletingLastPathComponent().path)
             }.width(min: 150, ideal: 240)
         } rows: {
             ForEach(store.pagedFiles) { file in
@@ -600,11 +601,11 @@ struct WeChatCleanupView: View {
         if store.matchingCount > WeChatCleanupModel.pageSize {
             HStack(spacing: 8) {
                 Button { store.previousPage() } label: { Image(systemName: "chevron.left") }
-                    .help(L("wechat.pagePrev", "上一页")).disabled(!store.canGoPrevious || operationInProgress)
+                    .leafHelp(L("wechat.pagePrev", "上一页")).disabled(!store.canGoPrevious || operationInProgress)
                 Text(L("wechat.page", "第 %d / %d 页", store.page + 1, store.pageCount))
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 Button { store.nextPage() } label: { Image(systemName: "chevron.right") }
-                    .help(L("wechat.pageNext", "下一页")).disabled(!store.canGoNext || operationInProgress)
+                    .leafHelp(L("wechat.pageNext", "下一页")).disabled(!store.canGoNext || operationInProgress)
             }
         }
     }

@@ -6,6 +6,7 @@ import SwiftUI
 /// Tracks the actual suggestion view so clicks on suggestions remain part of editing.
 final class PathEditingRegions: ObservableObject {
     weak var suggestionView: NSView?
+    @Published var highlightedPath: String?
 }
 
 struct PathSuggestionRegion: NSViewRepresentable {
@@ -48,13 +49,19 @@ struct PathField: NSViewRepresentable {
     var onCancel: () -> Void
     var onTextChange: (String) -> Void
     var onAcceptSuggestion: (PathSuggestion, Bool) -> Void   // (候选, 是否需要继续深入)
+    var focusOnMount = true
+    var onOutsideClick: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> PathEditingTextField {
         let field = PathEditingTextField(string: text)
         field.regions = regions
-        field.onOutsideClick = { [weak coordinator = context.coordinator] in coordinator?.parent.onCancel() }
+        field.onOutsideClick = { [weak coordinator = context.coordinator] in
+            guard let parent = coordinator?.parent else { return }
+            parent.regions.highlightedPath = nil
+            (parent.onOutsideClick ?? parent.onCancel)()
+        }
         field.delegate = context.coordinator
         field.isBordered = true
         field.isBezeled = true
@@ -65,9 +72,12 @@ struct PathField: NSViewRepresentable {
         field.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
-        DispatchQueue.main.async {
-            field.window?.makeFirstResponder(field)
-            field.currentEditor()?.selectAll(nil)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if focusOnMount {
+            DispatchQueue.main.async {
+                field.window?.makeFirstResponder(field)
+                field.currentEditor()?.selectAll(nil)
+            }
         }
         return field
     }
@@ -99,26 +109,40 @@ struct PathField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
+            suggestions = []
+            parent.regions.highlightedPath = nil
             parent.onTextChange(field.stringValue)
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            let index = suggestions.firstIndex { $0.path == parent.regions.highlightedPath }
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
-                parent.onSubmit(control.stringValue)
+                parent.onSubmit(index.map { suggestions[$0].path } ?? control.stringValue)
+                parent.regions.highlightedPath = nil
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
+                parent.regions.highlightedPath = nil
                 parent.onCancel()
                 return true
             case #selector(NSResponder.insertTab(_:)):
-                if let first = suggestions.first {
-                    parent.onAcceptSuggestion(first, true)
+                guard let selected = index.map({ suggestions[$0] }) ?? suggestions.first else {
+                    parent.onOutsideClick?()
+                    return false
                 }
+                parent.regions.highlightedPath = nil
+                suggestions = []
+                parent.onAcceptSuggestion(selected, true)
                 return true
-            case #selector(NSResponder.moveDown(_:)):
-                if let first = suggestions.first {
-                    parent.onAcceptSuggestion(first, false)
-                }
+            case #selector(NSResponder.insertBacktab(_:)):
+                parent.onOutsideClick?()
+                return false
+            case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+                guard !suggestions.isEmpty else { return false }
+                let down = selector == #selector(NSResponder.moveDown(_:))
+                let next = down ? min((index ?? -1) + 1, suggestions.count - 1) : max((index ?? suggestions.count) - 1, 0)
+                parent.regions.highlightedPath = suggestions[next].path
                 return true
             default:
                 return false
@@ -131,6 +155,8 @@ struct PathField: NSViewRepresentable {
 struct PathSuggestionList: View {
     @ObservedObject private var localization = Localization.shared
     let suggestions: [PathSuggestion]
+    @ObservedObject var regions: PathEditingRegions
+    var keyboardHint: String? = nil
     let onPick: (PathSuggestion) -> Void
 
     var body: some View {
@@ -158,6 +184,13 @@ struct PathSuggestionList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .background(regions.highlightedPath == suggestion.path ? Color.accentColor.opacity(0.18) : .clear)
+                .accessibilityAddTraits(regions.highlightedPath == suggestion.path ? .isSelected : [])
+            }
+            if let keyboardHint {
+                Divider()
+                Text(keyboardHint).font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
             }
         }
         .frame(width: 440)

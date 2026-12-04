@@ -109,16 +109,21 @@ struct SidebarManagerSheet: View {
                          hint: L("sidebarManager.favoriteHint", "勾选即在侧边栏显示；可添加任意文件夹"))
 
             ForEach(Array(engine.authorizedRoots.enumerated()), id: \.element.path) { _, url in
+                let unavailable = engine.unavailableFavoritePaths.contains(url.path)
                 HStack(spacing: 8) {
                     Toggle(isOn: Binding(
                         get: { true },
                         set: { if !$0 { engine.removeFolder(url) } }
                     )) {
                         HStack(spacing: 6) {
-                            Image(systemName: "folder.fill")
-                                .foregroundStyle(Color.accentColor)
+                            Image(systemName: unavailable ? "folder.badge.questionmark" : "folder.fill")
+                                .foregroundStyle(unavailable ? Color.secondary : Color.accentColor)
                                 .frame(width: 18)
                             Text(engine.favoriteDisplayName(url))
+                            if unavailable {
+                                Text(L("review.favorites.unavailable", "暂不可用"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             Text((url.path as NSString).abbreviatingWithTildeInPath)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -174,14 +179,14 @@ struct SidebarManagerSheet: View {
             }
             .buttonStyle(.borderless)
             .disabled(!canUp)
-            .help(L("sidebar.moveUp", "上移"))
+            .leafHelp(L("sidebar.moveUp", "上移"))
 
             Button(action: down) {
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .buttonStyle(.borderless)
             .disabled(!canDown)
-            .help(L("sidebar.moveDown", "下移"))
+            .leafHelp(L("sidebar.moveDown", "下移"))
         }
     }
 }

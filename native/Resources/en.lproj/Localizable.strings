@@ -1,4 +1,9 @@
 /* LeafFiles English strings */
+"review.favorites.unavailable" = "Currently unavailable";
+"review.drop.move" = "Move to “%@”";
+"review.drop.copy" = "Copy to “%@”";
+"review.drop.arrange" = "Reposition icon";
+"review.drop.unchanged" = "Keep in place";
 "app.name" = "LeafFiles";
 
 "sidebar.favorites" = "Favorites";
@@ -205,6 +210,8 @@
 "engine.notSandboxed" = "Local mode: full disk access";
 
 "settings.general" = "General";
+"settings.hoverHelp" = "Hover tooltips";
+"settings.hoverHelp.detail" = "Show button descriptions and full paths when the pointer rests over an item.";
 "settings.back" = "Back";
 "settings.privacy" = "Privacy";
 "settings.about" = "About";
@@ -367,6 +374,11 @@
 "android.storage.unavailable" = "Cannot read storage. Unlock the phone and select USB File Transfer.";
 "android.retry" = "Retry";
 "android.transfer.uploading" = "Uploading to device";
+"android.clipboard.copying" = "Copying on device";
+"android.clipboard.moving" = "Moving on device";
+"android.clipboard.copied" = "Copied %d of %d items";
+"android.clipboard.moved" = "Moved %d of %d items";
+"android.clipboard.moveInProgress" = "These files are already being moved";
 "android.transfer.downloading" = "Downloading to this Mac";
 "android.transfer.working" = "Transferring…";
 "status.androidDevice" = "Reading device storage…";
@@ -859,8 +871,33 @@
 "layout.inspectorWidth" = "Inspector width";
 "layout.options" = "View and Sort";
 "sort.ascending" = "Ascending";
-"sort.switchDescending" = "Ascending; click to sort descending";
-"sort.switchAscending" = "Descending; click to sort ascending";
+"sort.switchDescending" = "Currently ascending. Click to sort descending.";
+"sort.switchAscending" = "Currently descending. Click to sort ascending.";
+"toolbar.back.detail" = "Return to the previous location.";
+"toolbar.forward.detail" = "Revisit the location you went back from.";
+"toolbar.up.detail" = "Open the enclosing folder (⌘↑).";
+"toolbar.reload.detail" = "Refresh the contents of the current location.";
+"toolbar.organize.detail" = "Rename files in batches, search, or find duplicates.";
+"toolbar.sortDirection" = "Sort Direction";
+"toolbar.sortField.detail" = "Currently sorted by %@. Click to choose a different field.";
+"toolbar.layout.detail" = "Using the %@ layout. Click to change the view.";
+"toolbar.transfers.detail" = "Check the progress and results of local file copies and moves.";
+"toolbar.manageSidebar.detail" = "Choose which file categories to show or reorder your favorites.";
+"toolbar.sidebar.hide.detail" = "Hide locations and favorites to make more room for files.";
+"toolbar.sidebar.show.detail" = "Browse locations, favorites, and file categories in the sidebar.";
+"toolbar.inspector.hide.detail" = "Hide the details panel to make more room for files.";
+"toolbar.inspector.show.detail" = "See details for the selection or the current folder.";
+"toolbar.search.detail" = "Search by name or filter by type, date, and size (⌘F).";
+"toolbar.settingsBack.detail" = "Close Settings and return to your previous location (⌘W).";
+"tabs.new.detail" = "Open Home in a new tab (⌘T).";
+"tabs.close.detail" = "Close the “%@” tab.";
+"tabs.closeActive.detail" = "Close the current tab, “%@” (⌘W).";
+"tabs.closeLast.detail" = "Close “%@” and open Home in a new tab.";
+"tabs.all.detail" = "Switch tabs, pin or unpin the current tab, or reopen a closed tab.";
+"tabs.split.open.detail" = "View two tabs side by side or one above the other.";
+"tabs.split.close.detail" = "Return to a single pane and keep both tabs open.";
+"tabs.split.orientation.detail" = "Current layout is %@. Click to switch the arrangement.";
+"tabs.split.actions.detail" = "Save this pair of folders or compare their contents.";
 "layout.switchDetails" = "Switch to List View";
 "layout.switchIcons" = "Switch to Icon View";
 
@@ -923,6 +960,7 @@
 "status.filteredSearch" = "Found %d items matching the selected conditions";
 
 "folderPicker.title" = "Add to Favorites";
+"picker.completionHint" = "↑↓ to select, Tab to complete a folder, Return to open";
 "folderPicker.hint" = "Double-click to browse, hold ⌘ to select multiple folders, or add the current folder.";
 "folderPicker.invalid" = "Choose a readable local folder.";
 "folderPicker.path" = "Enter a folder path";
@@ -1461,6 +1499,14 @@
 "shelf.checking" = "Checking";
 "shelf.missing" = "Unavailable";
 "shelf.copyTo" = "Copy To…";
+"shelf.sendTo" = "Send to Folder";
+"shelf.recentDestinations" = "Recent Destinations";
+"shelf.copyDestinations" = "Copy to";
+"shelf.moveDestinations" = "Move to";
+"shelf.chooseDestination" = "Choose Folder…";
+"shelf.destinationUnavailable" = "This destination is offline, moved, or replaced. Reconnect it or choose another folder.\n%@";
+"shelf.copyQueued" = "Queued to copy %d items to %@";
+"shelf.moveQueued" = "Queued to move %d items to %@";
 "shelf.moveTo" = "Move To…";
 "shelf.transferBusy" = "Wait for the current file operation to finish.";
 "shelf.dock" = "Dock Position";
@@ -1518,6 +1564,10 @@
 "docBrowser.choose" = "Select a file on the left to preview it";
 "docBrowser.open" = "Browse Documents…";
 "docBrowser.title" = "Browse Documents";
+"review.view.density" = "Preview Size";
+"review.view.compact" = "Compact";
+"review.view.standard" = "Standard";
+"review.view.large" = "Large Previews";
 "folderDisplay.covers" = "Use Photos as Subfolder Covers";
 "folderDisplay.remember" = "Remember Display for This Folder";
 "folderDisplay.reset" = "Use Default Display for This Folder";
@@ -1642,3 +1692,42 @@
 "analysis.automaticHint" = "Opening Software Cleanup automatically analyzes apps on this Mac.";
 "analysis.discovering" = "Finding installed apps…";
 "analysis.viewCount" = "View analysis (%d)";
+"layout.columns" = "Columns";
+"sidebar.favorite.rename" = "Change Favorite Display Name";
+"sidebar.favorite.reset" = "Use Folder Name";
+"sidebar.group.drag" = "Drag to reorder navigation groups";
+"sidebar.shortcuts" = "Shortcuts";
+"finder.info.failed" = "Finder could not open Get Info.";
+
+"transfer.uploadInto" = "Upload to “%@”";
+"transfer.moveInto" = "Move to “%@”";
+"transfer.copyInto" = "Copy to “%@”";
+"transfer.chooseMoveOne" = "Move “%@”";
+"transfer.chooseMoveMany" = "Move %d items";
+"split.activePane" = "Active pane";
+"split.localDisk" = "This Mac";
+"split.selectedCount" = "%d selected";
+"transfer.activeCount" = "Transfer Center · %d active or queued";
+"transfer.sourceFolders" = "%d source folders";
+"transfer.movedCount" = "Moved %d items";
+"transfer.copiedCount" = "Copied %d items";
+"transfer.alreadyThere" = "%d already in destination";
+"transfer.wasCancelled" = "Cancelled";
+"transfer.failedCount" = "%d failed";
+"transfer.waitingFor" = "Queued: %@ · %d items";
+
+"shelf.collection.nameRequired" = "Enter a collection name.";
+"shelf.collection.duplicate" = "A collection already uses this name.";
+"shelf.collection.all" = "All Items";
+"shelf.collection.ungrouped" = "Ungrouped";
+"shelf.collection.filter" = "View Collection";
+"shelf.collection.create" = "New Collection…";
+"shelf.collection.rename" = "Rename Collection…";
+"shelf.collection.dissolve" = "Dissolve Collection";
+"shelf.collection.dissolveHint" = "Items from “%@” will stay on the shelf under Ungrouped.";
+"shelf.collection.move" = "Move to Collection";
+"shelf.collection.emptyHint" = "Drop or paste files here, or move items here from All Items.";
+"shelf.collection.newTitle" = "New Collection";
+"shelf.collection.renameTitle" = "Rename Collection";
+"shelf.collection.name" = "Collection Name";
+"shelf.collection.fromSelection" = "New Collection from Selection…";

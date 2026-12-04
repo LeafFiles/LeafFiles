@@ -16,7 +16,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
 
     func start(arguments: [String] = CommandLine.arguments) {
-        guard !started, AppUpdatePolicy.allowsStartupCheck(arguments: arguments) else { return }
+        guard !started, Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil,
+              AppUpdatePolicy.allowsStartupCheck(arguments: arguments) else { return }
         started = true
         let updater = controller.updater
         updater.publisher(for: \.canCheckForUpdates).sink { [weak self] in self?.canCheckForUpdates = $0 }.store(in: &subscriptions)

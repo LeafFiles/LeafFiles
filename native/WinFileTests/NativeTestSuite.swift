@@ -179,7 +179,7 @@ enum NativeTestSuite {
         let defaults = UserDefaults.standard
         let preferenceKeys = ["StartFolderPath", "ViewLayout", "ShowHiddenFiles", "SortField", "SortAscending",
                               "AddedFolderPaths", "FavoritesSeeded", "PinnedFolders", "RecentlyOpenedFiles",
-                              "SidebarHiddenCategories", "SidebarCategoryOrder", "ShowsDefaultAppBadge"]
+                              "SidebarHiddenCategories", "SidebarCategoryOrder", "SidebarGroupOrder", "SidebarFavoriteNames", "ShowsDefaultAppBadge"]
         let preferences = Dictionary(uniqueKeysWithValues: preferenceKeys.compactMap { key in defaults.object(forKey: key).map { (key, $0) } })
         let pb = NSPasteboard.general
         let clipboard = (pb.pasteboardItems ?? []).map { item in
@@ -246,6 +246,7 @@ enum NativeTestSuite {
             try testNetworkMountChanges(sandbox)
             try testOperations(sandbox)
             try testFileShelf(sandbox)
+            try testShelfDestinations(sandbox)
             try testFoldWorkflows(sandbox)
             try testDeliveryWorkflows(sandbox)
             try testFileShelfImageDrop(sandbox)
@@ -254,6 +255,7 @@ enum NativeTestSuite {
             try testHomeAndThisPC(sandbox)
             try testSidebarQuickAdd(sandbox)
             try testFolderPickerAndDrop(sandbox)
+            try testFolderPickerCompletion(sandbox)
             try testUpdatePolicy(sandbox)
             testEmptyAreaClassification()
             try testTabManager(sandbox)
@@ -267,6 +269,7 @@ enum NativeTestSuite {
             testTileMarkerLookup()
             try testNewTabUsable()
             testRowAreaRightClick()
+            testAndroidSelectionClipboard()
             testAndroidParsing()
             try testAndroidLiveAndOpening(sandbox)
             try testAndroidStreaming(sandbox)
@@ -377,7 +380,7 @@ enum NativeTestSuite {
         let destination = root.appendingPathComponent("Output", isDirectory: true)
         for folder in folders + [destination] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
         let store = UserDefaults.standard
-        let keys = ["FolderDisplays.v1", "PhotoFolderCoverPaths.v1", "ViewLayout", "SortField", "SortAscending", "SortFoldersFirst"]
+        let keys = ["FolderDisplays.v1", "PhotoFolderCoverPaths.v1", "ViewLayout", "SortField", "SortAscending", "SortFoldersFirst", GridDensity.defaultsKey]
         let original = keys.map { store.object(forKey: $0) }
         defer { for (key, value) in zip(keys, original) { store.set(value, forKey: key) } }
         let engine = FSEngine()
@@ -387,6 +390,8 @@ enum NativeTestSuite {
         tab.toggleFolderDisplay()
         let baseline = FolderDisplay.defaults
         tab.setLayout(.cards)
+        tab.setGridDensity(.large)
+        check("窗口之间同步同一目录的预览大小", second.gridDensity == .large)
         tab.sortByUser(field: .size, ascending: false, foldersFirst: false)
         check("目录显示设置同步到同目录的另一页签", second.layout == .cards && second.sortField == .size && !second.foldersFirst)
         check("目录偏好不会改写应用默认值", FolderDisplay.defaults == baseline)
@@ -396,16 +401,29 @@ enum NativeTestSuite {
         let reopened = BrowserModel(engine: engine, startDirectory: nil)
         try JSONDecoder().decode(SavedBrowserTab.self, from: JSONEncoder().encode(record)).apply(to: reopened)
         check("会话恢复后使用照片目录的布局和排序", reopened.layout == .cards && reopened.sortField == .size && !reopened.sortAscendingFlag)
+        check("会话恢复后仍使用目录的大预览", reopened.gridDensity == .large)
         reopened.selectFolder(folders[1])
         check("往返目录分别恢复布局", reopened.layout == .details && reopened.sortField == .modified)
         reopened.selectFolder(folders[2])
         check("离开已配置目录恢复页签基线", reopened.layout.rawValue == baseline.layout && reopened.sortField.rawValue == baseline.sort)
+        check("离开目录恢复原预览大小", reopened.gridDensity == baseline.density)
+        let oldDisplay = try JSONDecoder().decode(FolderDisplay.self, from: Data(#"{"layout":"icons","sort":"name","ascending":true,"foldersFirst":true}"#.utf8))
+        check("旧版目录显示记录仍可读取", oldDisplay.density == nil && oldDisplay.layout == "icons")
         tab.toggleFolderCovers()
         check("封面试验仅对指定目录生效", tab.showsFolderCovers && second.showsFolderCovers && !reopened.showsFolderCovers)
         tab.toggleFolderDisplay()
         check("清除单一目录偏好可恢复默认", !second.remembersFolderDisplay && tab.layout.rawValue == baseline.layout)
         tab.selectFolder(folders[1])
         check("清除目录设置保留其它目录偏好", tab.remembersFolderDisplay && tab.sortField == .modified)
+
+        reopened.setLayout(.columns)
+        let child = folders[2].appendingPathComponent("Next", isDirectory: true)
+        check("分栏列出连续层级", BrowserModel.columnPath(from: root, to: child).map(\.path) == [root.path, folders[2].path, child.path])
+        check("跨目录跳转重建分栏", BrowserModel.columnPath(from: folders[0], to: child).map(\.path) == [folders[2].path, child.path])
+        reopened.navigate(to: .home)
+        check("聚合页面保留分栏偏好", reopened.layout == .details && SavedBrowserTab(model: reopened).layout == "columns")
+        reopened.selectFolder(folders[2])
+        check("返回本地目录恢复分栏", reopened.layout == .columns && reopened.availableLayouts.contains(.columns))
 
         let urls = folders.map { $0.appendingPathComponent("same.txt") }
         for (i, url) in urls.enumerated() { try Data("content-\(i)".utf8).write(to: url) }
@@ -506,6 +524,63 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    static func testShelfDestinations(_ sandbox: URL) throws {
+        let suite = "LeafFiles.ShelfDestinations." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let history = FileShelfDestinations(defaults: defaults), fm = FileManager.default
+        let root = sandbox.appendingPathComponent("shelf-recent-folders", isDirectory: true)
+        let a = root.appendingPathComponent("ClientA/Delivery", isDirectory: true)
+        let b = root.appendingPathComponent("ClientB/Delivery", isDirectory: true)
+        try fm.createDirectory(at: a, withIntermediateDirectories: true)
+        try fm.createDirectory(at: b, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("cover.txt")
+        let contents = Data("delivery".utf8)
+        try contents.write(to: file)
+        guard let entry = FileShelfEntry(file), let first = WorkflowDirectory(a), let second = WorkflowDirectory(b) else {
+            check("建立中转来源与目标引用", false); return
+        }
+        let copy = LocalFileTransfer(urls: [file], destination: first.url, mode: .copy, shelf: [entry], shelfDestination: first)
+        let copied = copy.run(token: ScanCancellation()) { _ in }
+        history.record(first, outcome: copied)
+        check("中转成功复制后记录目的地并保留来源",
+              copied.completed.count == 1 && history.directories == [first]
+                && (try? Data(contentsOf: a.appendingPathComponent("cover.txt"))) == contents && fm.fileExists(atPath: file.path))
+        let partial = FileTransferOutcome(completed: copied.completed, failures: ["unreadable"])
+        history.record(second, outcome: partial)
+        history.record(second, outcome: FileTransferOutcome(completed: copied.completed, cancelled: true))
+        history.record(second, outcome: FileTransferOutcome(alreadyAtDestination: 1))
+        check("取消、部分失败或原地移动不记录近期目标", history.directories == [first])
+        let move = LocalFileTransfer(urls: [file], destination: second.url, mode: .move, shelf: [entry], shelfDestination: second)
+        let moved = move.run(token: ScanCancellation()) { _ in }
+        history.record(second, outcome: moved)
+        check("同名中转目标以完整路径区分，移动写入正确一侧",
+              history.directories == [second, first] && !fm.fileExists(atPath: file.path)
+                && (try? Data(contentsOf: b.appendingPathComponent("cover.txt"))) == contents)
+        history.record(first, outcome: copied)
+        check("近期目录去重置顶并跨会话保留", FileShelfDestinations(defaults: defaults).directories == [first, second])
+        try fm.moveItem(at: a, to: root.appendingPathComponent("detached"))
+        let loaded = FileShelfDestinations(defaults: defaults)
+        check("离线时保留中转目标的原始身份", !first.available && loaded.directories.contains(first))
+        try fm.createDirectory(at: a, withIntermediateDirectories: false)
+        let replacementSource = b.appendingPathComponent("cover.txt")
+        guard let replacementEntry = FileShelfEntry(replacementSource) else { check("保留移动后的来源", false); return }
+        let queued = LocalFileTransfer(urls: [replacementSource], destination: first.url, mode: .move,
+                                       shelf: [replacementEntry], shelfDestination: first)
+        let refused = queued.run(token: ScanCancellation()) { _ in }
+        check("排队后目标被替换时不移动来源、不写入替换目录",
+              refused.completed.isEmpty && refused.failures.first?.contains(first.path) == true
+                && (try? Data(contentsOf: replacementSource)) == contents && !fm.fileExists(atPath: a.appendingPathComponent("cover.txt").path))
+        for index in 0..<FileShelfDestinations.limit {
+            let url = root.appendingPathComponent("Recent-\(index)", isDirectory: true)
+            try fm.createDirectory(at: url, withIntermediateDirectories: false)
+            if let directory = WorkflowDirectory(url) { history.record(directory, outcome: copied) }
+        }
+        check("近期目标按使用顺序保留最近五个", history.directories.count == FileShelfDestinations.limit
+              && history.directories.first?.url.lastPathComponent == "Recent-4" && !history.directories.contains(second))
+    }
+
+    @MainActor
     private static func testFileShelf(_ sandbox: URL) throws {
         let suite = "local.leaffiles.tests.shelf.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { return }
@@ -521,6 +596,66 @@ enum NativeTestSuite {
         reopened.presentShelfGuideIfNeeded(defaults: UserDefaults(suiteName: suite)!)
         check("关闭指引并重新打开后不会再显示", !firstWindow.showsShelfGuide && !reopened.showsShelfGuide)
         let source = sandbox.appendingPathComponent("shelf-original.txt")
+        let collectionSuite = suite + ".collections"
+        let collectionDefaults = UserDefaults(suiteName: collectionSuite)!
+        defer { collectionDefaults.removePersistentDomain(forName: collectionSuite) }
+        let files = ["client-a", "client-b"].map { sandbox.appendingPathComponent($0).appendingPathComponent("交付.pdf") }
+        for url in files {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(url.path.utf8).write(to: url)
+        }
+        let references = files.compactMap(FileShelfEntry.init)
+        collectionDefaults.set(try JSONEncoder().encode(references), forKey: "FileShelf.References.v1")
+        let grouped = FileShelfStore(defaults: collectionDefaults)
+        waitFor { !grouped.isRefreshing }
+        check("旧版中转引用进入未分组并保持顺序", grouped.collections.isEmpty && grouped.matchingEntries("", in: .ungrouped) == references)
+        guard references.count == 2,
+              let a = grouped.createCollection("  合同  ", including: [references[0]]),
+              let b = grouped.createCollection("Client B", including: [references[1]]) else {
+            throw FSError.notFound(files[0])
+        }
+        check("分组按完整引用区分两个同名文件，并可叠加搜索",
+              grouped.matchingEntries("PDF", in: .collection(a)) == [references[0]] &&
+              grouped.matchingEntries("交付", in: .collection(b)) == [references[1]] &&
+              grouped.matchingEntries("未匹配", in: .collection(a)).isEmpty && grouped.matchingEntries("", in: .ungrouped).isEmpty)
+        check("空白和大小写重复名称不可创建，重命名也同样校验",
+              grouped.createCollection("   ") == nil && grouped.createCollection("client b") == nil &&
+              grouped.collectionNameError("合同", except: b) != nil && grouped.collections.first?.name == "合同")
+        grouped.renameCollection(a, to: "客户 A")
+        grouped.assign([references[1]], to: a)
+        let restoredGroup = FileShelfStore(defaults: collectionDefaults)
+        check("重启后保留组名、归属与顺序", restoredGroup.collections.first?.name == "客户 A" &&
+              restoredGroup.matchingEntries("", in: .collection(a)) == references && restoredGroup.matchingEntries("", in: .collection(b)).isEmpty)
+        var updatedShelf: FileShelfStore.AddResult?
+        grouped.add([files[0]]) { updatedShelf = $0 }
+        waitFor { updatedShelf != nil }
+        check("从默认入口重复添加会保留原分组", grouped.matchingEntries("", in: .collection(a)) == references)
+        updatedShelf = nil
+        grouped.add([files[0]], in: .collection(b)) { updatedShelf = $0 }
+        waitFor { updatedShelf != nil }
+        check("拖入命名分组可移动已有引用", grouped.matchingEntries("", in: .collection(b)) == [references[0]])
+        updatedShelf = nil
+        grouped.add([files[0]], in: .ungrouped) { updatedShelf = $0 }
+        waitFor { updatedShelf != nil }
+        check("拖入未分组只清除归属", grouped.matchingEntries("", in: .ungrouped) == [references[0]] && grouped.entries.count == 2)
+        grouped.dissolveCollection(a)
+        check("解散分组仍保留文件引用和原文件", grouped.matchingEntries("", in: .ungrouped) == references &&
+              !grouped.collections.contains { $0.id == a } && files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        grouped.assign([references[0]], to: b)
+        let keptOld = files[0].deletingLastPathComponent().appendingPathComponent("original")
+        try FileManager.default.moveItem(at: files[0], to: keptOld)
+        try Data("replacement".utf8).write(to: files[0])
+        updatedShelf = nil
+        grouped.add([files[0]]) { updatedShelf = $0 }
+        waitFor { updatedShelf != nil }
+        grouped.assign([references[0]], to: b)
+        check("替换源不继承分组，过期选区无法误归组", grouped.matchingEntries("", in: .collection(b)).isEmpty &&
+              grouped.matchingEntries("", in: .ungrouped).count == 2)
+        updatedShelf = nil
+        grouped.add([keptOld], in: .collection(b)) { updatedShelf = $0 }
+        grouped.dissolveCollection(b)
+        waitFor { updatedShelf != nil }
+        check("异步加入期间分组被解散时新引用仍在未分组", grouped.matchingEntries("", in: .ungrouped).count == 3 && grouped.collections.isEmpty)
         let moved = sandbox.appendingPathComponent("shelf-moved.txt")
         let destination = sandbox.appendingPathComponent("shelf-target", isDirectory: true)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
@@ -930,10 +1065,29 @@ enum NativeTestSuite {
             criteria: FileSearchCriteria(extensions: ["txt"]), recursive: false, includeText: true)
         check("正文与扩展名、搜索层级及隐藏开关同时生效", filteredText.items.map(\.name) == [".隐藏.txt"])
         let request = FileSearchRequest(root: many, query: "entry-")
+        var batches: [FileScanReport] = []
+        let streamed = FileSystemService.searchReport(under: many, matching: "entry-", limit: 400, partial: { batches.append($0) })
+        let published = batches.flatMap(\.items).map(\.id)
+        check("首个匹配先行展示且分批结果无遗漏和重复", batches.first?.items.count == 1 && published.count == 400 && Set(published) == Set(streamed.items.map(\.id)))
+        batches.removeAll()
+        _ = FileSystemService.searchReport(under: root, matching: query, includeText: true, partial: { batches.append($0) })
+        check("增量结果包含匹配正文与原搜索范围", batches.compactMap { $0.excerpts[FileItem.canonicalID(for: body)] }.count == 1 &&
+              batches.allSatisfy { $0.searchRoot?.path == root.resolvingSymlinksInPath().path })
         model.search(request); wait(model)
         check("弹窗搜索初始限制且可扩大扫描", !model.isSearching && model.report.items.count == 400 && model.report.limitReached && model.canExpand)
+        let firstPage = Set(model.report.items.map(\.id))
+        model.expand()
+        check("扩大扫描期间保留原有搜索结果", model.isSearching && Set(model.report.items.map(\.id)) == firstPage)
+        model.stop(); wait(model)
+        check("中断扩大扫描保留此前命中项", model.report.cancelled && firstPage.isSubset(of: Set(model.report.items.map(\.id))))
+        let removed = model.report.items.first
+        if let removed { try fm.removeItem(at: removed.url) }
+        let replacement = many.appendingPathComponent("entry-new.pdf")
+        try Data().write(to: replacement)
         model.expand(); wait(model)
         check("扩大扫描保留条件并找全结果", model.request == request && model.report.items.count == 450 && !model.report.isPartial)
+        check("完整搜索移除失效旧项并纳入新增文件", removed != nil && !model.report.items.contains { $0.id == removed?.id } &&
+              model.report.items.contains { $0.id == FileItem.canonicalID(for: replacement) })
         model.search(request)
         model.search(FileSearchRequest(root: root, query: "TopAlpha")); wait(model)
         check("连续搜索丢弃上一轮结果与进度", model.report.items.map(\.name) == ["TopAlpha.PDF"] && model.visited < 500)
@@ -1898,6 +2052,82 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testFolderPickerCompletion(_ sandbox: URL) throws {
+        let root = sandbox.resolvingSymlinksInPath().appendingPathComponent("picker-completion", isDirectory: true)
+        let fm = FileManager.default
+        let project = root.appendingPathComponent("Project", isDirectory: true)
+        let reports = project.appendingPathComponent("法务 报告", isDirectory: true)
+        for folder in [reports, root.appendingPathComponent("Projects"), root.appendingPathComponent("A Project"),
+                       root.appendingPathComponent(".Private"), root.appendingPathComponent("Project.app")] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try fm.createSymbolicLink(at: root.appendingPathComponent("Project alias"), withDestinationURL: root.appendingPathComponent("Project.app"))
+        try Data().write(to: root.appendingPathComponent("Project.txt"))
+        func matches(_ text: String, hidden: Bool = false) -> [String] {
+            PathSuggestion.matches(for: text, relativeTo: root, foldersOnly: true, showHidden: hidden).map(\.name)
+        }
+        check("输入目录名片段按完全匹配、开头和中间匹配排序，只显示可浏览文件夹",
+              matches("project") == ["Project", "Projects", "A Project"])
+        check("绝对路径与文件 URL 均可补全带空格的中文子目录",
+              matches(project.path + "/报告") == ["法务 报告"] && matches(project.absoluteString) == ["法务 报告"])
+        check("显示隐藏目录设置与显式点号补全", !matches("./").contains(".Private") &&
+              matches("./", hidden: true).contains(".Private") && matches(".Pri") == [".Private"])
+        check("主窗口路径栏仍可补全常规文件", PathSuggestion.matches(for: "Project.tx", relativeTo: root).first?.isDirectory == false)
+        let picker = FolderPickerModel(initialDirectory: root)
+        picker.navigate(to: root)
+        waitFor { !picker.isLoading }
+        picker.editPath("project")
+        picker.editPath("报告")
+        picker.editPath("proj")
+        waitFor { !picker.pathSuggestions.isEmpty }
+        check("连续输入只保留最新候选且不能误选旧路径",
+              picker.pathSuggestions.map(\.name) == ["Project", "Projects", "A Project"] && !picker.canUseDisplayedDirectory)
+        picker.editPath(project.path + "/")
+        waitFor { !picker.pathSuggestions.isEmpty }
+        check("补全后可继续列出下一级且浏览位置未被提前更改",
+              picker.pathSuggestions.first?.path == reports.path && picker.directory.path == root.path)
+        let regions = PathEditingRegions()
+        let suggestions = PathSuggestion.matches(for: "project", relativeTo: root, foldersOnly: true)
+        let field = NSTextField(string: "project")
+        let editor = NSTextView()
+        var cancelled = false
+        let input = PathField(text: .constant("project"), regions: regions, suggestions: suggestions,
+                              onSubmit: { picker.pathText = $0; picker.openPath() },
+                              onCancel: { cancelled = true }, onTextChange: picker.editPath,
+                              onAcceptSuggestion: { suggestion, _ in picker.editPath(suggestion.path + "/") })
+        let keyboard = input.makeCoordinator()
+        func key(_ selector: Selector) -> Bool { keyboard.control(field, textView: editor, doCommandBy: selector) }
+        _ = key(#selector(NSResponder.moveDown(_:)))
+        _ = key(#selector(NSResponder.moveDown(_:)))
+        check("向下键逐项高亮且保留正在输入的文字",
+              regions.highlightedPath == root.appendingPathComponent("Projects").path && field.stringValue == "project")
+        _ = key(#selector(NSResponder.moveUp(_:)))
+        _ = key(#selector(NSResponder.insertTab(_:)))
+        waitFor { !picker.pathSuggestions.isEmpty }
+        check("向上选择后 Tab 补全该目录并给出下一级",
+              picker.pathText == project.path + "/" && picker.pathSuggestions.first?.path == reports.path)
+        keyboard.suggestions = picker.pathSuggestions
+        _ = key(#selector(NSResponder.moveDown(_:)))
+        _ = key(#selector(NSResponder.insertNewline(_:)))
+        waitFor { !picker.isLoading }
+        check("回车进入补全后的深层目录并收起候选",
+              picker.directory.path == reports.path && picker.pathSuggestions.isEmpty && picker.canUseDisplayedDirectory)
+        picker.editPath("missing")
+        picker.openPath()
+        waitFor { !picker.isLoading }
+        check("无效输入保留当前内容、显示错误并阻止提交到旧目录",
+              picker.directory.path == reports.path && picker.errorMessage != nil && !picker.canUseDisplayedDirectory)
+        try fm.removeItem(at: reports)
+        picker.navigate(to: reports)
+        waitFor { !picker.isLoading }
+        check("当前文件夹被移除后重新校验不能提交", picker.errorMessage != nil && !picker.canUseDisplayedDirectory)
+        keyboard.suggestions = []
+        check("没有候选时 Tab 可切换焦点，Esc 取消输入",
+              !key(#selector(NSResponder.insertTab(_:))) && key(#selector(NSResponder.cancelOperation(_:))) && cancelled)
+        picker.cancelLoading()
+    }
+
+    @MainActor
     private static func testUpdatePolicy(_ sandbox: URL) throws {
         print("\n[自动更新配置与重启保护]")
         check("正常启动允许检查更新", AppUpdatePolicy.allowsStartupCheck(arguments: ["WinFile"]))
@@ -1937,7 +2167,7 @@ enum NativeTestSuite {
     private static func testSidebarQuickAdd(_ sandbox: URL) throws {
         print("\n[侧边栏快捷添加与目标解析]")
         let defaults = UserDefaults.standard
-        let keys = ["AddedFolderPaths", "FavoritesSeeded", "PinnedFolders"]
+        let keys = ["AddedFolderPaths", "SidebarFavoriteNames", "FavoritesSeeded", "PinnedFolders"]
         let saved = keys.map { defaults.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, saved) {
@@ -2007,11 +2237,34 @@ enum NativeTestSuite {
         let unreadableResult = engine.addFolders([unreadable])
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: unreadable.path)
         check("拒绝不可读取目录并报告失败", unreadableResult.rejectedCount == 1 && unreadableResult.added.isEmpty)
+        engine.setFavoriteName("  项目 A  ", for: alpha)
+        engine.moveFolders(from: IndexSet(integer: 0), to: 2)
+        check("拖拽收藏后显示名称仍跟随路径", engine.authorizedRoots.map(\.path) == [beta.path, alpha.path, root.path]
+              && engine.favoriteDisplayName(alpha) == "项目 A" && fm.fileExists(atPath: alpha.path))
+        engine.moveFolders(from: IndexSet(integer: 1), to: 0)
         let restored = FSEngine()
         check("重建引擎恢复收藏顺序", restored.authorizedRoots.map(\.path) == [alpha.path, beta.path, root.path])
+        check("重建引擎恢复收藏别名", restored.favoriteDisplayName(alpha) == "项目 A")
+        let disconnected = root.appendingPathComponent("temporarily offline")
+        try fm.moveItem(at: alpha, to: disconnected)
+        let offline = FSEngine()
+        offline.scopeOverrideForTesting = [root]
+        waitFor { offline.unavailableFavoritePaths.contains(alpha.path) }
+        check("离线收藏保留顺序、别名和持久化路径", offline.authorizedRoots.map(\.path) == [alpha.path, beta.path, root.path]
+              && offline.unavailableFavoritePaths.contains(alpha.path) && offline.favoriteDisplayName(alpha) == "项目 A"
+              && defaults.stringArray(forKey: "AddedFolderPaths") == [alpha.path, beta.path, root.path])
+        try fm.moveItem(at: disconnected, to: alpha)
+        offline.refreshMountedLocations()
+        waitFor { !offline.unavailableFavoritePaths.contains(alpha.path) }
+        check("重新连接后收藏恢复可用且无需重新添加", !offline.unavailableFavoritePaths.contains(alpha.path)
+              && offline.containsFolder(alpha) && offline.favoriteDisplayName(alpha) == "项目 A")
+        engine.setFavoriteName(nil, for: alpha)
+        check("可恢复收藏原名", engine.favoriteDisplayName(alpha) == fm.displayName(atPath: alpha.path))
+        engine.setFavoriteName("临时别名", for: alpha)
         check("旧的单目录 API 同样校验输入", !engine.addFolder(file) && !engine.addFolder(alpha))
         engine.removeFolder(alpha)
         check("移除收藏只删除快捷入口", !engine.containsFolder(alpha) && fm.fileExists(atPath: alpha.path))
+        check("移除收藏同时清除别名", !engine.hasFavoriteName(alpha))
         let removed = root.appendingPathComponent("Deleted Before Action")
         try fm.createDirectory(at: removed, withIntermediateDirectories: true)
         try fm.removeItem(at: removed)
@@ -2125,12 +2378,35 @@ enum NativeTestSuite {
         defer { pasteboard.releaseGlobally() }
         pasteboard.writeObjects([text as NSURL, folder as NSURL])
         check("服务接收多项含中文空格的文件 URL", ExternalFileRequests.fileURLs(from: pasteboard) == [text, folder])
+        let shelfDomain = "LeafFiles.FinderShelf." + UUID().uuidString
+        let shelfDefaults = UserDefaults(suiteName: shelfDomain)!
+        defer { shelfDefaults.removePersistentDomain(forName: shelfDomain) }
+        let shelf = FileShelfStore(defaults: shelfDefaults)
+        let services = ExternalFileRequests()
+        var received: [URL] = []
+        services.collectFiles = { urls in received = urls; shelf.add(urls) }
+        var serviceError: NSString?
+        services.addToLeafFilesShelf(pasteboard, userData: nil, error: &serviceError)
+        waitFor { shelf.entries.count == 2 }
+        check("访达中转服务可在浏览窗口注册前按顺序暂存多项",
+              serviceError == nil && shelf.entries.map { FileItem.canonicalID(for: $0.url) } == [text, folder].map(FileItem.canonicalID(for:)) &&
+              (try? Data(contentsOf: text)) == Data("hello".utf8))
         pasteboard.clearContents()
-        pasteboard.setPropertyList([text.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
-        check("兼容旧版文件路径剪贴板", ExternalFileRequests.fileURLs(from: pasteboard) == [text])
+        pasteboard.setPropertyList([text.path, text.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
+        services.addToLeafFilesShelf(pasteboard, userData: nil, error: &serviceError)
+        check("中转服务兼容旧版文件路径并合并重复选择", received == [text])
         pasteboard.clearContents()
         pasteboard.setString("https://example.com/file.zip", forType: .string)
         check("服务不把普通文字或网络地址作为文件", ExternalFileRequests.fileURLs(from: pasteboard).isEmpty)
+        received = []
+        services.addToLeafFilesShelf(pasteboard, userData: nil, error: &serviceError)
+        check("无本地文件时中转服务向调用方报告错误", serviceError != nil && received.isEmpty)
+        if let definitions = Bundle.main.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]] {
+            let shelfDefinition = definitions.first { $0["NSMessage"] as? String == "addToLeafFilesShelf" }
+            check("系统服务声明指向实际注册的中转方法", shelfDefinition?["NSPortName"] as? String == "LeafFiles" &&
+                  (shelfDefinition?["NSSendFileTypes"] as? [String])?.contains("public.item") == true &&
+                  services.responds(to: NSSelectorFromString("addToLeafFilesShelf:userData:error:")))
+        }
         if let declarations = Bundle.main.object(forInfoDictionaryKey: "UTImportedTypeDeclarations") as? [[String: Any]] {
             let extensions = declarations.flatMap { ($0["UTTypeTagSpecification"] as? [String: Any])?["public.filename-extension"] as? [String] ?? [] }
             check("访达声明覆盖所有可识别压缩格式", Set(extensions) == ArchiveService.archiveExtensions)
@@ -2675,8 +2951,56 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testTransferDestinations(_ sandbox: URL) throws {
+        let fm = FileManager.default
+        let parent = sandbox.appendingPathComponent("PasteDestination", isDirectory: true)
+        let target = parent.appendingPathComponent("Target", isDirectory: true)
+        let source = parent.appendingPathComponent("Source", isDirectory: true)
+        for url in [target, source] { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboard = FileClipboard(pasteboard: board, monitor: false)
+        let model = BrowserModel(engine: FSEngine(), startDirectory: parent, clipboardStore: clipboard)
+        waitFor { !model.isBusy && model.items.contains { $0.name == "Target" } }
+        let data = Data("nested destination".utf8)
+        for mode in [ClipboardPayload.Mode.copy, .cut] {
+            let name = mode == .copy ? "copied.txt" : "moved.txt"
+            let original = source.appendingPathComponent(name)
+            try data.write(to: original)
+            clipboard.write(ClipboardPayload(mode: mode, urls: [original]))
+            let previous = model.lastTransferOutcome?.jobID
+            model.paste(into: target)
+            waitFor { !model.isBusy && model.lastTransferOutcome?.jobID != previous }
+            check("子目录菜单的文件实际到达指定目录 · " + name,
+                  (try? Data(contentsOf: target.appendingPathComponent(name))) == data &&
+                    !fm.fileExists(atPath: parent.appendingPathComponent(name).path))
+            check("原文件按复制或移动处理 · " + name, fm.fileExists(atPath: original.path) == (mode == .copy))
+            check("传输记录含动作与目标", model.lastTransferOutcome?.isMoving == (mode == .cut)
+                  && model.fileTransferJob?.work.destination == target && model.fileTransferJob?.routeDescription.contains("Target") == true)
+        }
+        let existing = target.appendingPathComponent("moved.txt")
+        clipboard.write(ClipboardPayload(mode: .cut, urls: [existing]))
+        model.paste(into: target)
+        waitFor { !model.isBusy && model.lastTransferOutcome?.alreadyAtDestination == 1 }
+        check("原位置粘贴不计为实际移动", model.lastTransferOutcome?.completed.isEmpty == true
+              && model.lastTransferOutcome?.retryURLs.isEmpty == true && fm.fileExists(atPath: existing.path))
+        let moveItem = source.appendingPathComponent("copied.txt")
+        if let selected = FileItem(url: moveItem, resourceKeys: FileSystemService.resourceKeys, showHidden: true) {
+            model.chooseMoveDestination(for: [selected])
+            let request = model.folderPickerRequest
+            check("移动到选择器打开时不执行且标出动作", request?.actionTitle == L("action.moveHere", "将项目移到此处")
+                  && fm.fileExists(atPath: moveItem.path))
+            request?.onSelect(parent)
+            waitFor { !model.isBusy && fm.fileExists(atPath: parent.appendingPathComponent("copied.txt").path) }
+            check("移动到选择器以确认的文件夹为目标", !fm.fileExists(atPath: moveItem.path) &&
+                  (try? Data(contentsOf: parent.appendingPathComponent("copied.txt"))) == data)
+        } else { check("载入移动测试文件", false) }
+    }
+
+    @MainActor
     private static func testExperienceImprovements(_ sandbox: URL) throws {
         print("\n[扫描体验、任务、恢复与撤销]")
+        try testTransferDestinations(sandbox)
         let fm = FileManager.default
         let root = sandbox.resolvingSymlinksInPath().appendingPathComponent("Experience")
         let source = root.appendingPathComponent("Source")
@@ -2718,14 +3042,24 @@ enum NativeTestSuite {
         let isLocalMove: Bool
         if case .move = localOperation { isLocalMove = true } else { isLocalMove = false }
         check("识别本地拖动后可重新确定移动操作", isLocalMove)
-        check("目标不变时移动状态恢复仍显示剪刀", SidebarFolderDrop.isMovingToFolder(destination: dragTarget, isMove: isLocalMove))
-        check("本地拖动自身不显示剪刀", !SidebarFolderDrop.isMovingToFolder(destination: dragFolder, isMove: isLocalMove))
+        check("本地拖动在文件夹上显示移动提示", SidebarFolderDrop.feedback(current: source, folder: dragTarget, localCount: 1).kind == .move)
+        check("本地拖动自身不显示剪刀", SidebarFolderDrop.feedback(current: source, folder: dragFolder, localCount: 1).kind == .unchanged)
+        check("已知来源数量与提供项不一致时提示中性目标", SidebarFolderDrop.feedback(current: source, folder: dragTarget, localCount: 2).kind == .destination)
         let movingAction = FileDropPolicy.action(for: [dragFolder], currentDirectory: source, destination: dragTarget)
         check("拖入当前目录的子文件夹选择移动", movingAction == .move)
         check("拖到当前目录空白处不创建副本", FileDropPolicy.action(for: [dragFolder], currentDirectory: source, destination: source) == .ignore)
         check("从其他目录拖入选择复制", FileDropPolicy.action(for: [externalFile], currentDirectory: source, destination: dragTarget) == .copy)
-        check("当前目录文件移入其他文件夹显示剪刀", SidebarFolderDrop.isMovingToFolder(source: dragFolder, destination: dragTarget, isMove: true))
-        check("拖到自身不显示剪刀", !SidebarFolderDrop.isMovingToFolder(source: dragFolder, destination: dragFolder, isMove: true))
+        let intoFolder = FileDropFeedback(current: source, folder: dragTarget, sources: [dragFolder])
+        let copyIntoFolder = FileDropFeedback(current: source, folder: dragTarget, sources: [externalFile])
+        check("子文件夹悬停显示实际移动或复制目标", intoFolder.kind == .move && copyIntoFolder.kind == .copy
+              && intoFolder.label.contains(dragTarget.lastPathComponent) && copyIntoFolder.destination == dragTarget)
+        check("外部来源未解析时只提示目标", FileDropFeedback(current: source, folder: dragTarget, sources: nil).kind == .destination)
+        check("网格空白只对同目录单个图标提示摆放", FileDropFeedback(current: source, folder: nil, sources: [dragFolder], canArrange: true).kind == .arrange
+              && FileDropFeedback(current: source, folder: nil, sources: [dragFolder, dragTarget], canArrange: true).kind == .unchanged
+              && FileDropFeedback(current: source, folder: nil, sources: [externalFile], canArrange: true).kind == .copy)
+        check("列表空白、拖到自身和混合来源都不会提示移动", FileDropFeedback(current: source, folder: nil, sources: [dragFolder]).kind == .unchanged
+              && FileDropFeedback(current: source, folder: dragFolder, sources: [dragFolder]).kind == .unchanged
+              && FileDropFeedback(current: source, folder: dragTarget, sources: [dragFolder, externalFile]).kind == .mixed)
         check("拖到自身不触发失败的文件操作", FileDropPolicy.action(for: [dragFolder], currentDirectory: source, destination: dragFolder) == .ignore)
         check("源仅允许复制时仍接受同目录移动拖放", FileDropPolicy.permittedOperation(preferMove: true, allowed: .copy) == .copy)
         check("源允许移动时优先使用移动反馈", FileDropPolicy.permittedOperation(preferMove: true, allowed: [.copy, .move]) == .move)
@@ -2756,7 +3090,6 @@ enum NativeTestSuite {
         let preparedDrop = preparedState.takePrepared(sequence: 7)
         check("松手确认后的目标不会被后续退出事件清除", preparedDrop?.destination == dragTarget && preparedDrop?.isLocal == true)
         check("已处理的拖放目标不会重复使用", preparedState.takePrepared(sequence: 7) == nil)
-        check("复制到文件夹不显示剪刀", !SidebarFolderDrop.isMovingToFolder(source: externalFile, destination: dragTarget, isMove: false))
         let sourceTile = NativeFileTileView(frame: NSRect(x: 0, y: 0, width: 104, height: 106))
         let sourceItem = item(dragFolder)
         sourceTile.configure(item: sourceItem, selected: false, badge: nil, isCut: true)
@@ -2942,6 +3275,30 @@ enum NativeTestSuite {
         history.record(title: "Rename", moves: [record])
         history.undo(); spinUntil { !history.isBusy }
         check("撤销重命名恢复名称", fm.fileExists(atPath: first.path) && !fm.fileExists(atPath: renamed.path))
+        let mixedCase = source.appendingPathComponent("Photo-Raw.txt")
+        try Data("original photo".utf8).write(to: mixedCase)
+        let upper = try FSEngine.rename(item(mixedCase), to: "PHOTO-RAW.TXT")
+        let afterRename = try fm.contentsOfDirectory(atPath: source.path)
+        check("单项大小写改名更改实际目录项拼写", afterRename.contains("PHOTO-RAW.TXT")
+              && !afterRename.contains("Photo-Raw.txt") && (try? Data(contentsOf: upper)) == Data("original photo".utf8))
+        let caseRecord = FileMoveRecord(original: mixedCase, current: upper)!
+        history.record(title: "Rename", moves: [caseRecord])
+        history.undo(); spinUntil { !history.isBusy }
+        let afterUndo = try fm.contentsOfDirectory(atPath: source.path)
+        check("撤销大小写改名恢复原始拼写", !history.canUndo && afterUndo.contains("Photo-Raw.txt")
+              && !afterUndo.contains("PHOTO-RAW.TXT") && (try? Data(contentsOf: mixedCase)) == Data("original photo".utf8))
+        let linkedName = source.appendingPathComponent("separate-hard-link")
+        try fm.linkItem(at: mixedCase, to: linkedName)
+        check("同一 inode 的其他硬链接仍属于重名冲突", (try? FSEngine.rename(item(mixedCase), to: linkedName.lastPathComponent)) == nil
+              && fm.fileExists(atPath: mixedCase.path) && fm.fileExists(atPath: linkedName.path))
+        let occupied = source.appendingPathComponent("existing destination")
+        try Data("keep existing".utf8).write(to: occupied)
+        check("单项改名不覆盖已有文件", (try? FSEngine.rename(item(mixedCase), to: occupied.lastPathComponent)) == nil
+              && (try? Data(contentsOf: occupied)) == Data("keep existing".utf8))
+        let dangling = source.appendingPathComponent("dangling destination")
+        try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: "missing-target")
+        check("单项改名不覆盖悬空链接", (try? FSEngine.rename(item(mixedCase), to: dangling.lastPathComponent)) == nil
+              && (try? fm.destinationOfSymbolicLink(atPath: dangling.path)) == "missing-target")
         let replacement = target.appendingPathComponent("replacement.txt")
         try fm.moveItem(at: first, to: replacement)
         let identity = FileMoveRecord(original: first, current: replacement)!
@@ -2957,6 +3314,21 @@ enum NativeTestSuite {
         try Data("created outside".utf8).write(to: external)
         spinUntil { watching.displayedItems.contains { $0.id == FileItem.canonicalID(for: external) } }
         check("目录外部新增文件自动刷新", watching.displayedItems.contains { $0.id == FileItem.canonicalID(for: external) })
+        let largeDirectory = root.appendingPathComponent("large selection", isDirectory: true)
+        try fm.createDirectory(at: largeDirectory, withIntermediateDirectories: true)
+        for index in 0..<10_000 {
+            try Data().write(to: largeDirectory.appendingPathComponent("item-\(index)"))
+        }
+        let largeModel = BrowserModel(engine: engine, startDirectory: largeDirectory)
+        waitFor({ !largeModel.isBusy }, timeout: 30)
+        largeModel.selectAll()
+        let originalIDs = largeModel.selectedIDs
+        let removed = largeDirectory.appendingPathComponent("item-0")
+        try fm.removeItem(at: removed)
+        largeModel.reload()
+        waitFor({ !largeModel.isBusy }, timeout: 30)
+        check("万项全选后刷新仅移除已不存在的项", originalIDs.count == 10_000
+              && largeModel.selectedIDs == originalIDs.subtracting([FileItem.canonicalID(for: removed)]))
         let suite = "WinFileSessionTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -3023,6 +3395,29 @@ enum NativeTestSuite {
         let metrics = IconGridMetrics(count: 16, width: 900)
         check("16 个图标分行后不丢失首尾条目", (0..<metrics.rows).flatMap { Array(metrics.indices(row: $0)) } == Array(0..<16))
         let cards = IconGridMetrics(count: 16, width: 900, style: .cards)
+        let compactCards = IconGridMetrics(count: 16, width: 900, style: IconGridStyle(isCard: true, density: .compact))
+        let bigCards = IconGridMetrics(count: 16, width: 900, style: IconGridStyle(isCard: true, density: .large))
+        check("三档预览改变实际行高和每行可见数", compactCards.columns > cards.columns && cards.columns > bigCards.columns &&
+              compactCards.pitch < cards.pitch && cards.pitch < bigCards.pitch)
+        let longName = sandbox.appendingPathComponent("十二月份项目交付文件清单.txt")
+        try Data().write(to: longName)
+        if let item = FileItem(url: longName, resourceKeys: FileSystemService.resourceKeys, showHidden: true) {
+            for density in GridDensity.allCases {
+                let style = IconGridStyle(isCard: true, density: density)
+                let tile = NativeFileTileView(frame: NSRect(x: 0, y: 0, width: style.columnPitch - 10, height: style.pitch - 10), style: style)
+                tile.configure(item: item, selected: false, badge: nil)
+                tile.layout()
+                let labels = tile.subviews.compactMap { $0 as? NSTextField }
+                let name = labels.first { $0.stringValue == item.name }
+                let info = labels.first { $0 !== name }
+                let fits = name.flatMap { label in
+                    label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: label.bounds.width, height: 10_000)).height
+                }.map { $0 <= (name?.bounds.height ?? 0) } ?? false
+                check("\(density.title)卡片可完整显示两行中文名且不碰到大小文字",
+                      fits && (name?.frame.maxY ?? 1) <= (info?.frame.minY ?? 0))
+                tile.cancelImage()
+            }
+        } else { check("创建中文卡片样本", false) }
         check("旧图标保持紧凑间距，卡片使用独立行高和列数",
               metrics.pitch == 116 && metrics.columns == 7 && cards.pitch == 158 && cards.columns == 5)
         let large = IconGridMetrics(count: 100_000, width: 900)
@@ -4673,6 +5068,52 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    static func testAndroidSelectionClipboard() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = FileClipboard(pasteboard: board, monitor: false)
+        let entries = ["A", "B", "C"].map {
+            AndroidEntry(name: $0, path: "/storage/\($0)", isDirectory: false, size: 2, modified: nil, serial: "mock")
+        }
+        let cut = BrowserModel.AndroidClipboardPayload(entries: entries, isCut: true)
+        store.writeAndroid(cut)
+        let generation = store.changeCount
+        let model = BrowserModel(engine: FSEngine(), startDirectory: nil, clipboardStore: store)
+        check("安卓多选剪切保留所有条目的剪切标记",
+              model.cutItemIDs == Set(entries.map { FileItem.canonicalID(for: $0.url) }))
+        check("安卓剪切的同一批次只能同时移动一次",
+              store.beginAndroidMove(ifGeneration: generation) && !store.beginAndroidMove(ifGeneration: generation))
+        var attempted: [String] = []
+        let failed = cut.transfer(token: ScanCancellation()) { _, entry in
+            attempted.append(entry.name)
+            if entry.name == "B" { throw MTPError.operation("exists") }
+        }
+        store.finishAndroidMove(completed: failed.completed, ifGeneration: generation)
+        check("安卓移动失败时保留失败项和未执行项",
+              attempted == ["A", "B"] && failed.failure != nil && failed.completed == 1
+                && store.androidPayload?.entries == Array(entries.dropFirst()))
+        let token = ScanCancellation()
+        let cancelled = store.androidPayload?.transfer(token: token) { _, _ in token.cancel() }
+        check("安卓批量操作取消后不启动下一项", cancelled?.completed == 1 && cancelled?.failure == nil)
+        check("安卓剪切在部分完成后可继续移动", store.beginAndroidMove(ifGeneration: generation))
+        let retried = store.androidPayload?.transfer(token: ScanCancellation()) { _, _ in }
+        store.finishAndroidMove(completed: retried?.completed ?? 0, ifGeneration: generation)
+        check("安卓剩余剪切项全部成功后清除标记",
+              retried?.completed == 2 && store.androidPayload == nil && model.cutItemIDs.isEmpty)
+        store.writeAndroid(cut)
+        let old = store.changeCount
+        check("安卓移动登记旧剪贴板", store.beginAndroidMove(ifGeneration: old))
+        let copy = BrowserModel.AndroidClipboardPayload(entries: entries, isCut: false)
+        store.writeAndroid(copy)
+        store.finishAndroidMove(completed: 3, ifGeneration: old)
+        attempted = []
+        let copied = copy.transfer(token: ScanCancellation()) { _, entry in attempted.append(entry.name) }
+        check("安卓复制逐项执行并保留更新后的剪贴板",
+              attempted == ["A", "B", "C"] && copied.completed == 3 && store.androidPayload?.entries == entries
+                && store.androidPayload?.isCut == false && model.cutItemIDs.isEmpty)
+    }
+
+    @MainActor
     static func testAndroidParsing() {
         print("\n[安卓目录解析]")
 
@@ -6277,6 +6718,35 @@ enum NativeTestSuite {
         check("默认显示全部分类", prefs.visibleCategories.count == all.count,
               "\(prefs.visibleCategories.count)/\(all.count)")
         check("默认没有被隐藏的分类", prefs.hiddenCategoryList.isEmpty)
+
+        let initialOrder = prefs.groups
+        check("原位与相邻原间隙不提示移动",
+              !prefs.canMoveGroup(.favorites, relativeTo: .favorites, edge: .after)
+              && !prefs.canMoveGroup(.favorites, relativeTo: .workspaces, edge: .before)
+              && !prefs.canMoveGroup(.favorites, relativeTo: .shortcuts, edge: .after))
+        let visible: [SidebarGroup] = [.shortcuts, .favorites, .categories, .locations]
+        check("隐藏分组不会让原间隙成为可移动的落点",
+              !prefs.canMoveGroup(.favorites, relativeTo: .categories, edge: .before, among: visible)
+              && prefs.canMoveGroup(.favorites, relativeTo: .categories, edge: .after, among: visible))
+        prefs.moveGroup(.favorites, relativeTo: .workspaces, edge: .before)
+        check("放回原间隙时保持原顺序", prefs.groups == initialOrder
+              && UserDefaults.standard.object(forKey: "SidebarGroupOrder") == nil)
+        prefs.moveGroup(.categories, relativeTo: .favorites, edge: .before)
+        check("拖到目标之前并保存顺序", prefs.groups[1] == .categories
+              && UserDefaults.standard.stringArray(forKey: "SidebarGroupOrder") == prefs.groups.map(\.rawValue))
+        prefs.moveGroup(.categories, relativeTo: .android, edge: .after)
+        check("可越过中间分组放到末尾", prefs.groups == initialOrder.filter { $0 != .categories } + [.categories])
+        prefs.moveGroup(.categories, relativeTo: .shortcuts, edge: .before)
+        check("可放到首个分组之前", prefs.groups == [.categories] + initialOrder.filter { $0 != .categories })
+        prefs.moveGroup(.shortcuts, relativeTo: .workspaces, edge: .before)
+        check("向下拖动时也可放在目标之前", Array(prefs.groups[1...3]) == [.favorites, .shortcuts, .workspaces])
+        prefs.moveGroup(.workspaces, relativeTo: .favorites, edge: .after)
+        check("向上拖动时也可放在目标之后", Array(prefs.groups[1...3]) == [.favorites, .workspaces, .shortcuts])
+        prefs.hide(all[1])
+        prefs.moveVisibleCategories(from: IndexSet(integer: 0), to: 2)
+        check("拖拽排序保留隐藏分类的位置", Array(prefs.allCategoriesInOrder.prefix(3)) == [all[2], all[1], all[0]])
+        prefs.resetToDefault()
+        check("重置后恢复默认分组顺序", prefs.groups == SidebarGroup.allCases)
 
         // 移除一个
         let target = all[0]

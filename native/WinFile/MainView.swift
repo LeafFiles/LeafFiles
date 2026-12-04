@@ -40,13 +40,15 @@ struct MainView: View {
         self.engine = engine
         self.skipAutoNavigation = skipAutoNavigation
         self.initialSplit = initialSplit
-        let start: URL? = UserDefaults.standard.string(forKey: "StartFolderPath").flatMap { path in
+        let isSelfTest = CommandLine.arguments.contains { $0 == "--run-tests" || $0.hasPrefix("--selftest-") }
+        let start: URL? = isSelfTest ? nil : UserDefaults.standard.string(forKey: "StartFolderPath").flatMap { path in
             guard !path.isEmpty else { return nil }
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
             return URL(fileURLWithPath: path)
         }
-        let manager = existingManager ?? TabManager(engine: engine, startDirectory: start, restoreSession: !skipAutoNavigation && !CommandLine.arguments.contains("--selftest-tabs") && !CommandLine.arguments.contains("--run-tests"))
+        let manager = existingManager ?? TabManager(engine: engine, startDirectory: start,
+                                                   restoreSession: !skipAutoNavigation && !isSelfTest)
         _tabManager = StateObject(wrappedValue: manager)
         _reader = StateObject(wrappedValue: ActiveTabReader(manager: manager))
     }
@@ -102,7 +104,7 @@ struct MainView: View {
                     CollapsedPaneHandle(expandsToRight: true, title: L("action.showSidebar", "显示侧边栏"),
                                         expand: { showSidebar = true })
                 }
-                contentPane
+                contentPane(compact: paneBudget - widths.sidebar - widths.inspector < 560)
                 if inspectorVisible {
                     PaneResizeHandle(preferredWidth: $inspectorWidth, actualWidth: widths.inspector, range: 200...420,
                                      expandsToRight: false, title: L("layout.inspectorWidth", "详细信息宽度"), defaultWidth: 264,
@@ -116,10 +118,14 @@ struct MainView: View {
         }
     }
 
-    private var contentPane: some View {
+    private func contentPane(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            tabStrip
-            addressBar.zIndex(1)
+            VStack(spacing: 0) {
+                tabStrip
+                addressBar(compact: compact)
+            }
+            .background(WorkspaceChrome(material: .bar))
+            .zIndex(1)
             Divider().opacity(0.6)
             contentArea
         }
@@ -133,6 +139,7 @@ struct MainView: View {
                     Label(L("settings.back", "返回"), systemImage: "chevron.left")
                 }
                 .buttonStyle(LeafToolbarButtonStyle())
+                .leafButtonHelp(L("settings.back", "返回"), detail: L("toolbar.settingsBack.detail", "关闭设置，返回之前的浏览位置（⌘W）。"))
                 .accessibilityIdentifier("settings.back")
                 Spacer()
             }
@@ -158,7 +165,7 @@ struct MainView: View {
 
     var body: some View {
         MainView.outerBodyEvaluations += 1
-        return dialogContent
+        return dialogContent.applyHoverHelpPreference()
     }
 
     /// 窗口装饰（工具栏、标题、焦点值）
@@ -367,7 +374,7 @@ struct MainView: View {
             ArchivePreviewSheet(request: request, browser: model)
         }
         .sheet(item: Binding(get: { model.folderPickerRequest }, set: { model.folderPickerRequest = $0 })) { request in
-            FolderPickerSheet(initialDirectory: request.initialDirectory, title: request.title) { url in
+            FolderPickerSheet(initialDirectory: request.initialDirectory, title: request.title, actionTitle: request.actionTitle) { url in
                 DispatchQueue.main.async { request.onSelect(url) }
                 return nil
             }
@@ -449,20 +456,21 @@ struct MainView: View {
                             Button(L("compare.title", "比较两栏")) { splitAction(left, right, compare: true) }
                         } label: { Image(systemName: "ellipsis.circle") }
                             .menuStyle(.borderlessButton).fixedSize()
-                            .help(L("workspace.actions", "双栏操作"))
+                            .leafButtonHelp(L("workspace.actions", "双栏操作"),
+                                            detail: L("tabs.split.actions.detail", "保存或比较两栏打开的本地文件夹。"))
                             .accessibilityIdentifier("tabs.split.actions")
                         Button { splitAxis = splitAxis.other } label: {
                             Image(systemName: splitAxis.other.symbol).frame(width: 22, height: 24)
                         }.buttonStyle(.plain)
-                            .help(splitAxis.other.title)
-                            .accessibilityLabel(splitAxis.other.title)
+                            .leafButtonHelp(splitAxis.other.title,
+                                            detail: L("tabs.split.orientation.detail", "当前为%@。点按可改变两栏的排列方向。", splitAxis.title))
                             .accessibilityIdentifier("tabs.split.orientation")
                         Button { toggleSplit() } label: {
                             Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                                 .frame(width: 20, height: 24)
                         }.buttonStyle(.plain).foregroundStyle(.secondary)
-                            .help(L("split.close", "退出分屏"))
-                            .accessibilityLabel(L("split.close", "退出分屏"))
+                            .leafButtonHelp(L("split.close", "退出分屏"),
+                                            detail: L("tabs.split.close.detail", "回到单栏浏览，保留两个标签页。"))
                             .accessibilityIdentifier("tabs.split.toggle")
                     }
                     .padding(2)
@@ -474,8 +482,9 @@ struct MainView: View {
                 ForEach(visible) { tab in
                     tabChip(tab)
                 }
-                Button { newTab() } label: { Image(systemName: "plus").frame(width: 22, height: 22) }
-                    .buttonStyle(.plain).help(L("tab.new", "新标签页") + " (⌘T)")
+                Button { newTab() } label: { Image(systemName: "plus") }
+                    .buttonStyle(LeafToolbarButtonStyle())
+                    .leafButtonHelp(L("tab.new", "新标签页"), detail: L("tabs.new.detail", "在新标签页打开主页（⌘T）。"))
                 if splitRightID == nil {
                     Menu {
                         ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
@@ -502,8 +511,8 @@ struct MainView: View {
                         Image(systemName: "rectangle.split.2x1").frame(width: 22, height: 22)
                     }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help(L("split.menu", "分屏"))
-                    .accessibilityLabel(L("split.menu", "分屏"))
+                    .leafButtonHelp(L("split.menu", "分屏"),
+                                    detail: L("tabs.split.open.detail", "选择左右或上下分屏，同时查看两个标签页。"))
                     .accessibilityIdentifier("tabs.split.toggle")
                 }
                 Menu {
@@ -518,13 +527,13 @@ struct MainView: View {
                         .disabled(tabManager.closedTabs.isEmpty)
                 } label: { Image(systemName: "chevron.down").frame(width: 20, height: 22) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help(L("tab.all", "所有标签页（%d）", tabs.count))
-                .accessibilityLabel(L("tab.all", "所有标签页（%d）", tabs.count))
+                .leafButtonHelp(L("tab.all", "所有标签页（%d）", tabs.count),
+                                detail: L("tabs.all.detail", "切换标签页，或管理固定和最近关闭的标签页。"))
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 8).padding(.vertical, 5)
+            }.padding(.horizontal, 10).padding(.vertical, 5)
                 .coordinateSpace(name: "tabStrip")
                 .onPreferenceChange(TabFramePreferenceKey.self) { tabFrames = $0 }
-        }.frame(height: 36).background(InterfaceStyle.chrome).background(BrowserInteractionBoundary())
+        }.frame(height: 38).background(BrowserInteractionBoundary())
     }
 
     private func tabChip(_ tab: WinFileTab, grouped: Bool = false) -> some View {
@@ -561,17 +570,22 @@ struct MainView: View {
 
     // MARK: - 地址栏
 
-    private var addressBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                Button { model.goBack() } label: { Image(systemName: "chevron.backward") }
+    private func addressBar(compact: Bool) -> some View {
+        HStack(spacing: compact ? 4 : 8) {
+            HStack(spacing: 0) {
+                Button { model.goBack() } label: { Label(L("menu.back", "后退"), systemImage: "chevron.backward") }
                     .disabled(!model.canGoBack)
-                Button { model.goForward() } label: { Image(systemName: "chevron.forward") }
+                    .leafButtonHelp(L("menu.back", "后退"), detail: L("toolbar.back.detail", "返回上一个浏览位置。"))
+                Button { model.goForward() } label: { Label(L("menu.forward", "前进"), systemImage: "chevron.forward") }
                     .disabled(!model.canGoForward)
-                Button { model.goUp() } label: { Image(systemName: "arrow.up") }
+                    .leafButtonHelp(L("menu.forward", "前进"), detail: L("toolbar.forward.detail", "再次打开后退前的位置。"))
+                Button { model.goUp() } label: { Label(L("menu.up", "上一级"), systemImage: "arrow.turn.left.up") }
                     .disabled(!model.canGoUp)
-                Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                    .leafButtonHelp(L("menu.up", "上一级"), detail: L("toolbar.up.detail", "打开当前目录的上一级文件夹（⌘↑）。"))
+                Button { model.reload() } label: { Label(L("action.reload", "刷新"), systemImage: "arrow.clockwise") }
+                    .leafButtonHelp(L("action.reload", "刷新"), detail: L("toolbar.reload.detail", "更新当前位置显示的内容。"))
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(LeafToolbarButtonStyle())
 
             // 独立视图直接观察模型：路径变化即重绘（计算属性做不到这点）
@@ -609,8 +623,8 @@ struct MainView: View {
                         Button(L("duplicates.title", "查找重复文件")) { dialog = .duplicates }
                     } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help(L("organize.tools", "文件整理工具"))
-                    .accessibilityLabel(L("organize.tools", "文件整理工具"))
+                    .leafButtonHelp(L("organize.tools", "文件整理工具"),
+                                    detail: L("toolbar.organize.detail", "批量重命名、搜索或查找重复文件。"))
                 }
                 if model.showsFileList {
                     Menu {
@@ -626,27 +640,35 @@ struct MainView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.up.arrow.down")
-                            Text(model.sortField.localizedTitle).lineLimit(1)
+                            if !compact { Text(model.sortField.localizedTitle).lineLimit(1) }
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                         }.frame(height: 24)
                     }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .help(L("menu.sortBy", "排序方式"))
-                        .accessibilityLabel(L("menu.sortBy", "排序方式") + ": " + model.sortField.localizedTitle)
+                        .leafButtonHelp(L("menu.sortBy", "排序方式"),
+                                        detail: L("toolbar.sortField.detail", "当前按%@排序。点按可更改排序方式。", model.sortField.localizedTitle))
+                        .accessibilityValue(model.sortField.localizedTitle)
                         .accessibilityIdentifier("sort.field")
                     Button { model.sortByUser(ascending: !model.sortAscendingFlag) } label: {
-                        Image(systemName: model.sortAscendingFlag ? "arrow.up" : "arrow.down")
-                            .frame(width: 24, height: 24)
+                        SortDirectionIcon(ascending: model.sortAscendingFlag)
                     }
                     .buttonStyle(LeafToolbarButtonStyle())
-                    .help(model.sortAscendingFlag ? L("sort.switchDescending", "当前升序，点击切换为降序") : L("sort.switchAscending", "当前降序，点击切换为升序"))
-                    .accessibilityLabel(model.sortAscendingFlag ? L("sort.switchDescending", "当前升序，点击切换为降序") : L("sort.switchAscending", "当前降序，点击切换为升序"))
+                    .leafButtonHelp(L("toolbar.sortDirection", "排序方向"),
+                                    detail: model.sortAscendingFlag ? L("sort.switchDescending", "当前升序，点击切换为降序")
+                                                                    : L("sort.switchAscending", "当前降序，点击切换为升序"))
+                    .accessibilityValue(model.sortAscendingFlag ? L("menu.ascending", "升序") : L("menu.descending", "降序"))
                     .accessibilityIdentifier("sort.direction")
                     Menu {
                         Picker(L("menu.layout", "视图方式"), selection: Binding(get: { model.layout }, set: { model.setLayout($0) })) {
-                            ForEach(ViewLayout.allCases, id: \.self) { layout in
+                            ForEach(model.availableLayouts, id: \.self) { layout in
                                 Label(layout.title, systemImage: layout.symbol).tag(layout)
                             }
+                        }
+                        if model.layout == .icons || model.layout == .cards {
+                            Picker(L("review.view.density", "预览大小"),
+                                   selection: Binding(get: { model.gridDensity }, set: { model.setGridDensity($0) })) {
+                                ForEach(GridDensity.allCases, id: \.self) { size in Text(size.title).tag(size) }
+                            }.pickerStyle(.menu)
                         }
                         if model.canRememberFolderDisplay {
                             Divider()
@@ -661,16 +683,15 @@ struct MainView: View {
                         Image(systemName: model.layout.symbol).frame(width: 24, height: 24)
                     }
                     .menuStyle(.borderlessButton).fixedSize()
-                    .help(L("menu.layout", "视图方式"))
-                    .accessibilityLabel(L("menu.layout", "视图方式"))
+                    .leafButtonHelp(L("menu.layout", "视图方式"),
+                                    detail: L("toolbar.layout.detail", "当前使用%@视图。点按可更改显示方式。", model.layout.title))
                     .accessibilityValue(model.layout.title)
                     .accessibilityIdentifier("layout.toggle")
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(InterfaceStyle.chrome)
+        .padding(.horizontal, compact ? 8 : 12)
+        .padding(.top, 2).padding(.bottom, 8)
     }
 
     private func beginEditingPath() {
@@ -691,21 +712,13 @@ struct MainView: View {
 
     private func refreshSuggestions(for text: String) {
         suggestionTask?.cancel()
+        suggestions = []
         let base = model.currentDirectory?.isFileURL == true ? model.currentDirectory! : FileSystemService.realHomeDirectory()
         suggestionTask = Task {
             try? await Task.sleep(nanoseconds: 120_000_000)
             guard !Task.isCancelled else { return }
             let found = await Task.detached(priority: .userInitiated) { () -> [PathSuggestion] in
-                guard let url = FolderPickerModel.resolvePath(text, relativeTo: base) else { return [] }
-                let parent = text.hasSuffix("/") ? url : url.deletingLastPathComponent()
-                let prefix = text.hasSuffix("/") ? "" : url.lastPathComponent.lowercased()
-                guard let entries = try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
-                return entries.filter { prefix.isEmpty || $0.lastPathComponent.lowercased().hasPrefix(prefix) }
-                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-                    .prefix(12).map { candidate in
-                        PathSuggestion(path: candidate.path, name: candidate.lastPathComponent,
-                                       isDirectory: (try? candidate.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false)
-                    }
+                PathSuggestion.matches(for: text, relativeTo: base)
             }.value
             guard !Task.isCancelled, editingPath, pathText == text else { return }
             suggestions = found
@@ -721,7 +734,17 @@ struct MainView: View {
            let left = tabs.first(where: { $0.id == leftID }),
            let right = tabs.first(where: { $0.id == rightID }) {
             ZStack {
-                BrowserPaneSplit(axis: splitAxis, first: splitPane(left), second: splitPane(right))
+                VStack(spacing: 0) {
+                    BrowserPaneSplit(axis: splitAxis, first: splitPane(left), second: splitPane(right))
+                    if isSplitDisplayed {
+                        let fromLeft = activeTab.id == left.id
+                        SplitTransferActions(source: fromLeft ? left.model : right.model,
+                                             target: fromLeft ? right.model : left.model,
+                                             direction: splitAxis == .sideBySide
+                                                ? (fromLeft ? "arrow.right" : "arrow.left")
+                                                : (fromLeft ? "arrow.down" : "arrow.up"))
+                    }
+                }
                 .opacity(isSplitDisplayed ? 1 : 0)
                 .allowsHitTesting(isSplitDisplayed)
                 .accessibilityHidden(!isSplitDisplayed)
@@ -737,10 +760,14 @@ struct MainView: View {
     }
 
     private func splitPane(_ tab: WinFileTab) -> some View {
-        CachedTabContent(engine: engine, manager: tabManager, tab: tab, tabs: tabs, dialog: $dialog,
-                         openFolderPanel: { selectTab(tab); openFolderPanel() },
-                         onActivate: { if isSplitDisplayed { selectTab(tab) } })
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 0) {
+            SplitPaneHeading(model: tab.model, active: tab.id == tabManager.activeID, activate: { selectTab(tab) })
+            Divider()
+            CachedTabContent(engine: engine, manager: tabManager, tab: tab, tabs: tabs, dialog: $dialog,
+                             openFolderPanel: { selectTab(tab); openFolderPanel() },
+                             onActivate: { if isSplitDisplayed { selectTab(tab) } })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
             .overlay {
                 if isSplitDisplayed && tab.id == tabManager.activeID {
                     Rectangle()
@@ -819,37 +846,41 @@ struct MainView: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             if !tabManager.isShowingSettings {
+                let sidebarTitle = showSidebar ? L("action.hideSidebar", "隐藏侧边栏") : L("action.showSidebar", "显示侧边栏")
                 Button { showSidebar.toggle() } label: {
-                    Label(showSidebar ? L("action.hideSidebar", "隐藏侧边栏") : L("action.showSidebar", "显示侧边栏"),
-                          systemImage: "sidebar.left")
+                    Label(sidebarTitle, systemImage: "sidebar.left")
                 }
-                .help(showSidebar ? L("action.hideSidebar", "隐藏侧边栏") : L("action.showSidebar", "显示侧边栏"))
+                .leafButtonHelp(sidebarTitle, detail: showSidebar
+                                ? L("toolbar.sidebar.hide.detail", "收起位置和收藏夹列表，为文件留出更多空间。")
+                                : L("toolbar.sidebar.show.detail", "在侧边栏中访问常用位置、收藏夹和文件分类。"))
                 .accessibilityIdentifier("sidebar.toggle")
                 Button { openFolderPanel() } label: {
                     Label(L("action.openFolderInNewTab", "打开文件夹"),
                           systemImage: "folder.badge.plus")
                 }
-                .help(L("action.openFolder.help", "选择文件夹并打开（在新页签中）"))
+                .leafButtonHelp(L("action.openFolderInNewTab", "打开文件夹"),
+                                detail: L("action.openFolder.help", "选择文件夹并在新标签页中打开") + (model.selectedCount == 0 ? " (⌘O)" : ""))
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button { dialog = .transfers } label: {
-                Label(L("transfer.center", "传输中心"), systemImage: "arrow.up.arrow.down.circle")
-            }.help(L("transfer.center", "传输中心")).accessibilityIdentifier("transfer.center")
+            TransferCenterButton { dialog = .transfers }
             Button { dialog = .advancedSearch } label: {
                 Label(L("search.windowTitle", "搜索文件"), systemImage: "magnifyingglass")
             }
-            .help(L("search.windowTitle", "搜索文件") + " (⌘F)")
+            .leafButtonHelp(tabManager.isShowingSettings ? "" : L("search.windowTitle", "搜索文件"),
+                            detail: L("toolbar.search.detail", "按名称搜索文件，也可筛选类型、日期和大小（⌘F）。"))
             .accessibilityIdentifier("search.open")
             .opacity(tabManager.isShowingSettings ? 0 : 1)
             .disabled(tabManager.isShowingSettings)
             .accessibilityHidden(tabManager.isShowingSettings)
             if !model.isCleanupView && !model.isFileShelfView {
+                let inspectorTitle = showInspector ? L("action.hideInspector", "隐藏详细信息") : L("action.toggleInspector", "显示详细信息")
                 Button { showInspector.toggle() } label: {
-                    Label(WLocalizedString("action.toggleInspector", comment: "显示详细信息"),
-                          systemImage: "sidebar.right")
+                    Label(inspectorTitle, systemImage: "sidebar.right")
                 }
-                .help(WLocalizedString("action.toggleInspector", comment: "显示详细信息"))
+                .leafButtonHelp(tabManager.isShowingSettings ? "" : inspectorTitle, detail: showInspector
+                                ? L("toolbar.inspector.hide.detail", "收起右侧的信息面板，为文件留出更多空间。")
+                                : L("toolbar.inspector.show.detail", "查看所选项目的详细信息，或查看当前文件夹的信息。"))
                 .accessibilityIdentifier("inspector.toggle")
                 .opacity(tabManager.isShowingSettings ? 0 : 1)
                 .disabled(tabManager.isShowingSettings)
@@ -882,6 +913,24 @@ struct MainView: View {
         if alert.runModal() == .alertFirstButtonReturn {
             model.deleteSelection()
         }
+    }
+}
+
+private struct SortDirectionIcon: View {
+    let ascending: Bool
+
+    var body: some View {
+        HStack(spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
+                Capsule().frame(width: ascending ? 4 : 10, height: 1.5)
+                Capsule().frame(width: 7, height: 1.5)
+                Capsule().frame(width: ascending ? 10 : 4, height: 1.5)
+            }
+            Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                .font(.system(size: 11, weight: .semibold))
+        }
+        .frame(width: 24, height: 24)
+        .accessibilityHidden(true)
     }
 }
 
@@ -928,13 +977,6 @@ enum DialogKind: Identifiable {
     }
 }
 
-struct PathSuggestion: Identifiable, Hashable {
-    let path: String
-    let name: String
-    let isDirectory: Bool
-    var id: String { path }
-}
-
 // MARK: - 状态栏
 
 struct StatusBarView: View {
@@ -945,7 +987,7 @@ struct StatusBarView: View {
     var body: some View {
         let selected = model.selectedItems
         return HStack(spacing: 10) {
-            Text(model.statusMessage).lineLimit(1).truncationMode(.middle).help(model.statusMessage)
+            Text(model.statusMessage).lineLimit(1).truncationMode(.middle).leafHelp(model.statusMessage)
             // 计数统一用 selectedItems（与检查器一致）。
             // 若这里用 selectedIDs，会与检查器出现不同数字：
             // Table 自身维护一套高亮状态，程序化改选时两者可能短暂不一致。
@@ -1055,9 +1097,20 @@ struct TabChipView: View {
     let onMerge: () -> Void
     let isDropTargeted: Bool
     var grouped = false
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovering = false
 
     private var isActive: Bool { manager.activeTab.id == tab.id }
+
+    private var closeDetail: String {
+        if manager.count == 1 {
+            return L("tabs.closeLast.detail", "关闭「%@」，并在新标签页打开主页。", tab.title)
+        }
+        if isActive {
+            return L("tabs.closeActive.detail", "关闭当前标签页「%@」（⌘W）。", tab.title)
+        }
+        return L("tabs.close.detail", "关闭「%@」标签页。", tab.title)
+    }
 
     private func logChipRender() -> Bool {
         if TabDiagnostics.recordsViewRendering {
@@ -1071,45 +1124,47 @@ struct TabChipView: View {
         let _ = logChipRender()
         // 上报自身位置：供自动化精确点击（避免猜坐标导致误判）
         let _ = WindowBridge.shared.registerChip(id: tab.id, title: tab.title)
-        Button {
-            TabDiagnostics.shared.record("tap", detail: "tab=\(tab.title) id=\(tab.id.uuidString.prefix(4))")
-            onSelect()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: tab.symbol)
-                    .font(.caption)
-                    .foregroundStyle(isActive ? Color.accentColor : .secondary)
-                Text(tab.title)
-                    .font(.callout)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 150, alignment: .leading)
-                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                if !tab.isPinned && !grouped {
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .frame(width: 14, height: 14)
+        HStack(spacing: 0) {
+            Button {
+                TabDiagnostics.shared.record("tap", detail: "tab=\(tab.title) id=\(tab.id.uuidString.prefix(4))")
+                onSelect()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: tab.symbol)
+                        .foregroundStyle(isActive ? Color.accentColor : .secondary)
+                    Text(tab.title)
+                        .font(.callout.weight(isActive ? .semibold : .regular))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if tab.isPinned { Image(systemName: "pin.fill").font(.caption2) }
                 }
-                .buttonStyle(.borderless)
-                .opacity(isActive || manager.count > 1 ? 0.7 : 0)
-                .help(L("tab.close", "关闭标签页"))
-                } else if tab.isPinned { Image(systemName: "pin.fill").font(.caption2) }
+                .padding(.horizontal, 8).frame(minHeight: 26)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isActive ? InterfaceStyle.surface : (isHovering ? InterfaceStyle.softAccent : Color.clear))
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .leafHelp(tab.pathDescription)
+            .accessibilityAddTraits(isActive ? .isSelected : [])
+            if !tab.isPinned && !grouped {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 22, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .leafButtonHelp(L("tab.close", "关闭标签页"), detail: closeDetail)
+            }
         }
-        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(isActive ? InterfaceStyle.canvas : (isHovering ? InterfaceStyle.softAccent : Color.clear))
+                .shadow(color: .black.opacity(isActive && !grouped ? 0.08 : 0), radius: 1.5, y: 1)
+        )
         .overlay {
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(isDropTargeted ? Color.accentColor : (isActive && !grouped ? InterfaceStyle.border.opacity(0.55) : Color.clear), lineWidth: isDropTargeted ? 2 : 1)
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isDropTargeted ? Color.accentColor : (isActive && !grouped ? InterfaceStyle.border.opacity(contrast == .increased ? 1 : 0.5) : Color.clear), lineWidth: isDropTargeted ? 2 : 1)
                 .allowsHitTesting(false)
         }
         .onHover { isHovering = $0 }
@@ -1132,7 +1187,6 @@ struct TabChipView: View {
             Button(L("tab.new", "新标签页")) { onNew() }
             Button(L("tab.duplicate", "复制标签页")) { onDuplicate() }
         }
-        .help(tab.pathDescription)
         .background(
             TabChipFrameReporter(id: tab.id)
                 .allowsHitTesting(false)

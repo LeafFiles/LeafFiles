@@ -39,9 +39,14 @@ final class TabDiagnostics {
 
     /// 实时落盘的诊断文件（便于"你点几下、我读文件"这种协作排查）
     nonisolated static var liveURL: URL {
-        let dir = CommandLine.arguments.contains("--run-tests")
-            ? FileManager.default.temporaryDirectory.appendingPathComponent("WinFileTests-\(ProcessInfo.processInfo.processIdentifier)")
-            : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".winfile-mac")
+        let fm = FileManager.default
+        let dir: URL
+        if CommandLine.arguments.contains("--run-tests") {
+            dir = fm.temporaryDirectory.appendingPathComponent("WinFileTests-\(ProcessInfo.processInfo.processIdentifier)")
+        } else {
+            let directory = Bundle.main.bundleIdentifier == "local.winfile.mac.preview" ? ".winfile-mac-preview" : ".winfile-mac"
+            dir = fm.homeDirectoryForCurrentUser.appendingPathComponent(directory)
+        }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("tab-diagnostics.log")
     }

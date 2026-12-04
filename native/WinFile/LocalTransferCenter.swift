@@ -7,6 +7,7 @@ struct LocalFileTransfer {
     let mode: FSEngine.TransferMode
     var shelf: [FileShelfEntry]?
     var clipboardGeneration: Int?
+    var shelfDestination: WorkflowDirectory?
 
     func run(token: ScanCancellation, progress: @escaping (FileTransferProgress) -> Void) -> FileTransferOutcome {
         var items: [FileItem] = [], missing: [URL] = []
@@ -16,7 +17,7 @@ struct LocalFileTransfer {
             else { missing.append(url) }
         }
         let references = shelf.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
-        var result = FileTransferService.transfer(items, to: destination, mode: mode, token: token, checkSource: { file in
+        var result = FileTransferService.transfer(items, to: destination, mode: mode, token: token, shelfDestination: shelfDestination, checkSource: { file in
             guard let references else { return true }
             return references[file.url.standardizedFileURL.path]?.isCurrent == true
         }, onProgress: progress)
@@ -69,6 +70,7 @@ enum TransferWork {
 final class TransferJob: ObservableObject, Identifiable {
     let id = UUID()
     let work: TransferWork
+    private let sourceDirectories: Set<URL>
     let token = ScanCancellation()
     let clipboard: FileClipboard?
     @Published var started = false
@@ -80,7 +82,17 @@ final class TransferJob: ObservableObject, Identifiable {
     init(_ work: TransferWork, clipboard: FileClipboard?) {
         self.work = work
         self.clipboard = clipboard
+        switch work {
+        case .files(let files): sourceDirectories = Set(files.urls.map { $0.deletingLastPathComponent().standardizedFileURL })
+        case .missing(let comparison): sourceDirectories = [comparison.source.url]
+        }
         progress = FileTransferProgress(total: work.urls.count, isMoving: work.moving)
+    }
+
+    var routeDescription: String {
+        let source = sourceDirectories.count == 1 ? sourceDirectories.first.map(FileSystemService.abbreviate) ?? ""
+            : L("transfer.sourceFolders", "%d 个来源文件夹", sourceDirectories.count)
+        return source + " → " + FileSystemService.abbreviate(work.destination)
     }
 }
 
@@ -139,6 +151,7 @@ final class LocalTransferCenter: ObservableObject {
                 job.clipboard?.clear(ifGeneration: generation)
             }
             if let shelf = request.shelf {
+                if let directory = request.shelfDestination { FileShelfDestinations.shared.record(directory, outcome: result) }
                 let moved = Set(result.moves.map { $0.original.standardizedFileURL.path })
                 FileShelfStore.shared.remove(Set(shelf.filter { moved.contains($0.id) }))
                 FileShelfStore.shared.refresh()

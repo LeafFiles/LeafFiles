@@ -17,13 +17,13 @@ struct InspectorView: View {
     var body: some View {
         let selected = items
         return VStack(alignment: .leading, spacing: 0) {
-            Label(header(count: selected.count), systemImage: "info.circle")
-                .font(.headline)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            Divider()
+            Text(header(count: selected.count))
+                .font(.title3.weight(.semibold))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 46, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 18) {
                     if selected.count == 1, let item = selected.first {
                         single(item)
                     } else if selected.count > 1 {
@@ -32,54 +32,53 @@ struct InspectorView: View {
                         currentFolder
                     }
                 }
-                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
             }
             if !selected.isEmpty { pinnedActions(selected) }
         }
-        .background(InterfaceStyle.canvas)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(InterfaceStyle.chrome)
     }
 
     private func header(count: Int) -> String {
-        if count == 1 { return L("inspector.details", "详细信息") }
         if count > 1 { return String(format: WLocalizedString("inspector.multiSelect", comment: "已选择项目"), count) }
-        return WLocalizedString("inspector.currentFolder", comment: "当前文件夹")
+        if count == 0, model.currentDirectory != nil { return WLocalizedString("inspector.currentFolder", comment: "当前文件夹") }
+        return L("inspector.details", "详细信息")
     }
 
     @ViewBuilder
     private func single(_ item: FileItem) -> some View {
+        HStack(spacing: 10) {
+            FileIconView(item: item, size: 42)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name)
+                    .font(.headline)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(item.typeDescription).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
         if item.url.isFileURL && !item.isDirectory && !item.isBundle {
             DisclosureGroup(L("inspector.contentPreview", "内容预览"), isExpanded: $showsContentPreview) {
                 EmbeddedQuickLook(url: item.url)
                     .id(item.id + "-\(item.modified?.timeIntervalSince1970 ?? 0)")
-                    .frame(height: 260)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(height: 214)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .padding(.top, 6)
             }
-            .font(.caption)
+            .font(.subheadline.weight(.medium))
         }
         if item.url.isFileURL && item.isDirectory && !item.isBundle {
             InspectorFolderContents(root: item.url).id(item.id)
         }
-        VStack(spacing: 8) {
-            FileIconView(item: item,
-                         size: item.supportsThumbnail && !AndroidURL.isAndroid(item.url) ? 144 : 64)
-                .padding(.vertical, 8)
-            Text(item.name)
-                .font(.headline)
-                .multilineTextAlignment(.center).textSelection(.enabled)
-            Text(item.typeDescription)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity)
-        .background(InterfaceStyle.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(InterfaceStyle.border.opacity(0.6)))
-
-        attributeRows(item).padding(10).modifier(InsetSurface(radius: 10))
+        attributeRows(item)
 
         if item.isDirectory && !item.isBundle && item.url.isFileURL {
-            Divider()
             VStack(alignment: .leading, spacing: 4) {
                 Text(WLocalizedString("inspector.folderSize", comment: "文件夹大小"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -104,7 +103,10 @@ struct InspectorView: View {
     @ViewBuilder
     private func multiple(_ selected: [FileItem]) -> some View {
         let bytes = selected.compactMap(\.size).reduce(Int64(0), +)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.title).foregroundStyle(WorkspaceAppearance.ink)
+                .accessibilityHidden(true)
             Text(String(format: WLocalizedString("inspector.count", comment: "项目数"), selected.count))
             Text(String(format: WLocalizedString("inspector.totalSize", comment: "总大小"),
                         FileItem.formatSize(bytes)))
@@ -115,19 +117,18 @@ struct InspectorView: View {
 
     private func pinnedActions(_ items: [FileItem]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Divider().opacity(0.6)
             HStack {
                 Button { if let item = items.first { model.activate(item) } } label: {
                     Label(L("action.open", "打开"), systemImage: "arrow.up.forward.square")
                         .frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).tint(InterfaceStyle.accent).disabled(items.count != 1)
+                }.buttonStyle(.borderedProminent).tint(WorkspaceAppearance.ink).disabled(items.count != 1)
                 Menu {
                     Button(L("action.copyPath", "复制完整路径")) { model.copyPathToClipboard() }
                     if items.allSatisfy({ $0.url.isFileURL }) {
                         Button(L("action.reveal", "在访达中显示")) { engine.revealInFinder(items) }
                     }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L("inspector.more", "更多操作"))
+                } label: { Image(systemName: "ellipsis.circle").frame(width: 26, height: 26) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().leafHelp(L("inspector.more", "更多操作"))
                     .accessibilityLabel(L("inspector.more", "更多操作"))
             }
             Button {
@@ -137,35 +138,46 @@ struct InspectorView: View {
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
             }.buttonStyle(.borderless).disabled(items.count != 1)
-        }.padding(.horizontal, 14).padding(.bottom, 12)
-            .background(InterfaceStyle.surface)
+        }.padding(.horizontal, 16).padding(.vertical, 10)
+            .overlay(alignment: .top) { Divider().padding(.horizontal, 16) }
     }
 
     @ViewBuilder
     private var currentFolder: some View {
-        if let dir = model.currentDirectory {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "folder.fill").foregroundStyle(InterfaceStyle.accent)
-                    Text(dir.lastPathComponent).font(.headline)
+        if model.isHomeView || model.isThisPCView {
+            InspectorVolumeSummary(url: URL(fileURLWithPath: "/"), ready: !model.isLoadingDrives)
+            if model.isHomeView {
+                Button { model.selectSidebarDestination(.thisPC) } label: {
+                    Label(L("thispc.drives", "设备和驱动器"), systemImage: "externaldrive")
                 }
+                .buttonStyle(.link)
+            }
+        } else if let dir = model.currentDirectory {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: "folder.fill")
+                    .font(.largeTitle).foregroundStyle(WorkspaceAppearance.ink)
+                    .accessibilityHidden(true)
+                Text(model.windowSubtitle).font(.headline)
                 Text(FileSystemService.abbreviate(dir))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .lineLimit(3)
                     .truncationMode(.middle)
-                Divider()
-                Text(String(format: WLocalizedString("inspector.items", comment: "项目数"), model.items.count))
                 let containers = model.items.filter(\.isContainer).count
-                Text(String(format: WLocalizedString("inspector.folders", comment: "文件夹数"), containers))
-                if let info = model.volumeInfo(for: dir) {
-                    Divider()
-                    Text(String(format: WLocalizedString("inspector.volumeFree", comment: "可用空间"), info.free))
-                    Text(String(format: WLocalizedString("inspector.volumeTotal", comment: "总容量"), info.total))
-                }
+                Text(L("status.itemCount", "%d 个项目（%d 个文件夹，%d 个文件）",
+                       model.items.count, containers, model.items.count - containers))
+                    .font(.callout).padding(.top, 4)
             }
-            .font(.callout)
+            if dir.isFileURL {
+                Divider()
+                InspectorVolumeSummary(url: dir, ready: !model.isBusy)
+                    .id(dir)
+            }
+        } else if let category = model.categoryFilter {
+            Label(category.localizedName, systemImage: category.symbol).font(.headline)
+            Text(L("inspector.count", "项目数：%d", model.displayedItems.count))
+                .font(.callout).foregroundStyle(.secondary)
         } else {
             Text(WLocalizedString("inspector.noSelection", comment: "未选择任何项目"))
                 .foregroundStyle(.secondary)
@@ -175,7 +187,7 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func attributeRows(_ item: FileItem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             row(WLocalizedString("attr.kind", comment: "种类"), item.isBundle
                 ? WLocalizedString("type.applicationBundle", comment: "应用程序")
                 : (item.isDirectory ? WLocalizedString("type.folder", comment: "文件夹") : item.typeDescription))
@@ -199,7 +211,7 @@ struct InspectorView: View {
                         model.copyPathToClipboard(includeDirectory: true)
                     } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.borderless)
-                    .help(L("action.copyDir", "复制所在目录"))
+                    .leafHelp(L("action.copyDir", "复制所在目录"))
                     .accessibilityLabel(L("action.copyDir", "复制所在目录"))
                 }
                 Text(FileSystemService.abbreviate(item.url.deletingLastPathComponent()))
@@ -209,17 +221,19 @@ struct InspectorView: View {
                 row(WLocalizedString("attr.bundleID", comment: "标识符"), bundleID)
             }
         }
-        .font(.caption)
+        .font(.callout)
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 62, idealWidth: 78, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            Spacer(minLength: 2)
             Text(value)
                 .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.trailing)
         }
     }
 
@@ -247,6 +261,59 @@ struct InspectorView: View {
         folderSize = "\(FileItem.formatSize(result.bytes)) · \(result.files) \(unitFiles) · \(result.folders) \(unitFolders)"
         sizeIsComplete = result.isComplete
         computingSize = false
+    }
+}
+
+private struct InspectorVolumeSummary: View {
+    let url: URL
+    let ready: Bool
+    @State private var name: String?
+    @State private var capacity: VolumeCapacity?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "internaldrive")
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(WorkspaceAppearance.ink)
+                    .frame(width: 38, height: 38)
+                    .background(WorkspaceAppearance.ink.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(url.path == "/" ? L("drive.kind.system", "系统磁盘") : L("drive.capacity", "容量"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let name {
+                        Text(name).font(.headline).lineLimit(2).truncationMode(.middle)
+                    }
+                }
+            }
+            if let capacity {
+                let used = capacity.total - capacity.free
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(L("drive.free", "%@ 可用", FileItem.formatSize(capacity.free)))
+                        .font(.title3.weight(.medium)).monospacedDigit()
+                    ProgressView(value: Double(used), total: Double(capacity.total))
+                        .progressViewStyle(.linear)
+                        .tint(WorkspaceAppearance.ink)
+                        .accessibilityHidden(true)
+                    Text(L("cleanup.volumeUsage", "已使用 %@，共 %@", FileItem.formatSize(used), FileItem.formatSize(capacity.total)))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            } else if name != nil {
+                Text(L("drive.capacityUnavailable", "容量信息不可用")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: ready) {
+            guard ready else { return }
+            let directory = url
+            let info = await Task.detached(priority: .utility) {
+                let volumeName = try? directory.resourceValues(forKeys: [.volumeNameKey]).volumeName
+                return (volumeName, VolumeCapacity.read(directory))
+            }.value
+            guard !Task.isCancelled else { return }
+            name = info.0 ?? (directory.path == "/" ? L("place.macintoshHD", "Macintosh HD") : nil)
+            capacity = info.1
+        }
     }
 }
 

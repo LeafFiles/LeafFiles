@@ -1,5 +1,28 @@
 import SwiftUI
 
+struct TransferCenterButton: View {
+    @ObservedObject private var center = LocalTransferCenter.shared
+    let open: () -> Void
+
+    var body: some View {
+        let count = center.jobs.filter { $0.outcome == nil }.count
+        let title = count == 0 ? L("transfer.center", "传输中心")
+            : L("transfer.activeCount", "传输中心 · %d 项未完成", count)
+        Button(action: open) {
+            Label {
+                Text(title)
+            } icon: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.up.arrow.down.circle")
+                    if count > 0 { Text(String(count)).font(.caption.monospacedDigit()) }
+                }
+            }
+        }
+        .leafButtonHelp(title, detail: L("toolbar.transfers.detail", "查看本地文件复制和移动的进度与结果。"))
+        .accessibilityIdentifier("transfer.center")
+    }
+}
+
 struct TransferCenterSheet: View {
     var focus: UUID?
     @Environment(\.dismiss) private var dismiss
@@ -44,7 +67,8 @@ private struct TransferJobRow: View {
                     Button(L("button.cancel", "取消")) { LocalTransferCenter.shared.cancel(job) }
                 }
             }
-            Text(job.work.destination.path).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(job.routeDescription).foregroundStyle(.secondary).textSelection(.enabled)
+                .accessibilityIdentifier("transfer.route")
             if job.started && job.outcome == nil {
                 if let total = job.progress.totalBytes, total > 0 {
                     ProgressView(value: Double(min(total, job.progress.completedBytes)), total: Double(total))

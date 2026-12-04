@@ -1,6 +1,23 @@
 import Combine
 import Foundation
 
+private extension FileScanReport {
+    /// Keep the latest copy of a match when a larger scan revisits a previously visible path.
+    func retainingMatches(from previous: Self) -> Self {
+        guard !previous.items.isEmpty else { return self }
+        var combined = self
+        let latest = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let visible = Set(previous.items.map(\.id))
+        combined.items = previous.items.map { latest[$0.id] ?? $0 }
+        combined.items.append(contentsOf: items.filter { !visible.contains($0.id) })
+        for item in previous.items where latest[item.id] == nil {
+            combined.excerpts[item.id] = previous.excerpts[item.id]
+            if previous.imageTextMatches.contains(item.id) { combined.imageTextMatches.insert(item.id) }
+        }
+        return combined
+    }
+}
+
 struct FileSearchRequest: Codable, Equatable {
     var root: URL
     var query: String
@@ -19,7 +36,9 @@ struct FileSearchRequest: Codable, Equatable {
 /// The search sheet owns its scan: navigating or closing it never changes a browser tab's search state.
 @MainActor
 final class FileSearchModel: ObservableObject {
-    @Published private(set) var report = FileScanReport()
+    @Published private(set) var report = FileScanReport() {
+        didSet { sortedCache = nil }
+    }
     @Published private(set) var isSearching = false
     @Published private(set) var visited = 0
     @Published private(set) var request: FileSearchRequest?
@@ -29,6 +48,15 @@ final class FileSearchModel: ObservableObject {
     private var generation = UUID()
     private var resultLimit = 400
     private var entryLimit = 100_000
+    private var sortedCache: (field: SortField, ascending: Bool, foldersFirst: Bool, items: [FileItem])?
+
+    func sortedItems(by field: SortField, ascending: Bool, foldersFirst: Bool) -> [FileItem] {
+        if let cached = sortedCache, cached.field == field, cached.ascending == ascending,
+           cached.foldersFirst == foldersFirst { return cached.items }
+        let items = FileSystemService.sort(report.items, field: field, ascending: ascending, foldersFirst: foldersFirst)
+        sortedCache = (field, ascending, foldersFirst, items)
+        return items
+    }
 
     var canExpand: Bool {
         !isSearching && ((report.limitReached && resultLimit < 5_000)
@@ -41,7 +69,9 @@ final class FileSearchModel: ObservableObject {
         let id = UUID(); generation = id
         self.request = request
         if !expanding { resultLimit = 400; entryLimit = 100_000 }
-        error = nil; report = FileScanReport(); visited = 0; isSearching = true
+        error = nil
+        if !expanding { report = FileScanReport() }
+        visited = 0; isSearching = true
         let token = ScanCancellation(); cancellation = token
         let limit = resultLimit, budget = entryLimit
         task = Task { [weak self] in
@@ -52,13 +82,20 @@ final class FileSearchModel: ObservableObject {
                     criteria: request.criteria, recursive: request.recursive, includeText: request.includeText, includeImageText: request.includeImageText,
                     progress: { count in
                         Task { @MainActor [weak self] in
-                            guard let self, self.generation == id else { return }
+                            guard let self, self.generation == id, self.isSearching else { return }
                             self.visited = max(self.visited, count)
+                        }
+                    }, partial: { matches in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generation == id, self.isSearching else { return }
+                            self.visited = max(self.visited, matches.visited)
+                            self.report = matches.retainingMatches(from: self.report)
                         }
                     }, cancelled: { token.isCancelled })
             }.value
             guard let self, self.generation == id, !Task.isCancelled else { return }
-            self.report = result; self.visited = result.visited; self.isSearching = false
+            self.report = expanding && result.cancelled ? result.retainingMatches(from: self.report) : result
+            self.visited = result.visited; self.isSearching = false
             if result.inaccessibleCount > 0 {
                 self.error = L("search.unreadable", "%d 个位置无法读取，结果可能不完整。", result.inaccessibleCount)
             }

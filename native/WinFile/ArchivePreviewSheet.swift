@@ -73,7 +73,7 @@ struct ArchivePreviewSheet: View {
             Divider().opacity(0.6)
             HStack {
                 Button { showsDetails.toggle() } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.borderless).help(L("archive.preview.details", "归档详情与预览说明"))
+                    .buttonStyle(.borderless).leafHelp(L("archive.preview.details", "归档详情与预览说明"))
                     .popover(isPresented: $showsDetails) { archiveDetails }
                 Button(L("archive.open.default", "用默认应用打开")) { openSelected() }
                     .disabled(selected == nil || selected?.directory == true || model.isPreparing)
@@ -156,7 +156,7 @@ struct ArchivePreviewSheet: View {
                 .frame(width: 46, height: 46)
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 4) {
-                Text(request.archive.lastPathComponent).font(.system(size: 21, weight: .semibold)).lineLimit(1).truncationMode(.middle).help(request.archive.path)
+                Text(request.archive.lastPathComponent).font(.system(size: 21, weight: .semibold)).lineLimit(1).truncationMode(.middle).leafHelp(request.archive.path)
                 if let contents = model.contents {
                     Text(L("archive.preview.summary", "%d 个项目 · 已知原始大小 %@", contents.entries.count, bytes(contents.totalSize)))
                         .font(.caption).foregroundStyle(.secondary)
@@ -168,7 +168,7 @@ struct ArchivePreviewSheet: View {
                     .accessibilityIdentifier("archive.preview.filter")
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless).help(L("search.clearFilter", "清除筛选"))
+                        .buttonStyle(.borderless).leafHelp(L("search.clearFilter", "清除筛选"))
                 }
             }.padding(8).modifier(InsetSurface()).frame(width: 240)
             Button(L("button.close", "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -178,7 +178,7 @@ struct ArchivePreviewSheet: View {
     private func navigation(showTypeMenu: Bool) -> some View {
         HStack(spacing: 8) {
             Button { navigate(to: directory.split(separator: "/").dropLast().joined(separator: "/")) } label: { Image(systemName: "arrow.up") }
-                .disabled(directory.isEmpty || isFiltering).help(L("archive.preview.up", "上一级"))
+                .disabled(directory.isEmpty || isFiltering).leafHelp(L("archive.preview.up", "上一级"))
             if showTypeMenu {
                 Menu {
                     Button(L("archive.contents", "归档目录")) { navigate(to: "") }
@@ -186,7 +186,7 @@ struct ArchivePreviewSheet: View {
                         Button(type.localizedName) { filter(type) }
                     }
                 } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
-                .fixedSize().help(L("archive.types", "按类型浏览"))
+                .fixedSize().leafHelp(L("archive.types", "按类型浏览"))
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -212,7 +212,7 @@ struct ArchivePreviewSheet: View {
                 Image(systemName: "square.grid.2x2").tag(true).accessibilityLabel(L("archive.grid", "图标"))
             }.pickerStyle(.segmented).labelsHidden().frame(width: 74)
             Button { showsPreview.toggle() } label: { Image(systemName: "sidebar.trailing") }
-                .help(L("archive.preview.toggle", "显示或隐藏文件预览"))
+                .leafHelp(L("archive.preview.toggle", "显示或隐藏文件预览"))
                 .accessibilityIdentifier("archive.preview.toggle")
         }
     }
@@ -269,7 +269,7 @@ struct ArchivePreviewSheet: View {
                         .padding(8).frame(maxWidth: .infinity, minHeight: 100)
                         .background(chosen ? Color.accentColor.opacity(0.14) : InterfaceStyle.chrome.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
                         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(chosen ? Color.accentColor : InterfaceStyle.border.opacity(0.45)))
-                        .contentShape(Rectangle()).help(row.path)
+                        .contentShape(Rectangle()).leafHelp(row.path)
                         .onTapGesture(count: 2) { activate(row) }
                         .onTapGesture { selectGrid(row) }
                         .accessibilityElement(children: .combine)
@@ -309,7 +309,7 @@ struct ArchivePreviewSheet: View {
                         .foregroundStyle(Color(nsColor: row.category.tint))
                     Text(isFiltering ? row.path : row.name).lineLimit(1).truncationMode(.middle)
                     if row.member?.encrypted == true { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary) }
-                }.help(row.path)
+                }.leafHelp(row.path)
             }.width(min: 160, ideal: 300)
             TableColumn(L("column.size", "大小")) { Text($0.directory ? "—" : bytes($0.member?.size)).monospacedDigit().foregroundStyle(.secondary) }.width(80)
             TableColumn(L("column.type", "类型")) { row in
@@ -339,10 +339,10 @@ struct ArchivePreviewSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(previewMember?.path.split(separator: "/").last.map(String.init) ?? L("archive.preview.file", "查看所选文件"))
-                    .font(.headline).lineLimit(1).truncationMode(.middle).help(previewMember?.path ?? "")
+                    .font(.headline).lineLimit(1).truncationMode(.middle).leafHelp(previewMember?.path ?? "")
                 Spacer(minLength: 4)
                 Button { showsPreview = false; model.clearPreview(); previewMember = nil; password = "" } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless).help(L("archive.preview.closeFile", "关闭文件预览"))
+                    .buttonStyle(.borderless).leafHelp(L("archive.preview.closeFile", "关闭文件预览"))
             }
             Divider().opacity(0.5)
             if let preview = model.preview {

@@ -94,8 +94,8 @@ struct StorageCleanupView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, compact ? 15 : 22).padding(.vertical, compact ? 10 : 17)
             .background(LinearGradient(colors: colorScheme == .dark
-                ? [Color(red: 0.09, green: 0.24, blue: 0.20), Color(red: 0.08, green: 0.18, blue: 0.16)]
-                : [Color(red: 0.08, green: 0.28, blue: 0.22), Color(red: 0.15, green: 0.37, blue: 0.30)],
+                ? [Color(red: 0.07, green: 0.16, blue: 0.26), Color(red: 0.06, green: 0.12, blue: 0.19)]
+                : [Color(red: 0.07, green: 0.23, blue: 0.39), Color(red: 0.11, green: 0.33, blue: 0.54)],
                 startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 15))
             if store.scanNeedsRefresh {
                 Label(L("cleanup.rescanNeeded", "扫描设置已更改，请重新扫描后再清理。"), systemImage: "arrow.clockwise.circle")
@@ -130,7 +130,7 @@ struct StorageCleanupView: View {
                         arc(Double(store.display.kindBytes[kind.rawValue] ?? 0) / Double(candidateBytes), color: categoryColor(kind))
                     }
                 } else if !store.hasScanned, let capacity, capacity.total > 0 {
-                    arc(Double(capacity.free) / Double(capacity.total), color: Color(red: 0.61, green: 0.90, blue: 0.73))
+                    arc(Double(capacity.free) / Double(capacity.total), color: Color(red: 0.57, green: 0.79, blue: 1))
                 }
             }
             Image(systemName: store.hasScanned ? "doc.on.doc" : "internaldrive")
@@ -188,7 +188,7 @@ struct StorageCleanupView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help(L("cleanup.options", "清理选项"))
+            .leafHelp(L("cleanup.options", "清理选项"))
             .accessibilityLabel(L("cleanup.options", "清理选项"))
             if store.busy {
                 ProgressView().controlSize(.small)
@@ -198,7 +198,7 @@ struct StorageCleanupView: View {
                     if store.softwareMode { store.refreshSelectedSoftware() } else { store.scan() }
                 } label: {
                     Label(store.hasScanned ? L("appData.rescan", "重新扫描") : L("cleanup.scan", "开始扫描"), systemImage: "arrow.clockwise")
-                }.buttonStyle(WorkspacePrimaryButton(onDark: true))
+                }.buttonStyle(.borderedProminent).controlSize(.large).tint(WorkspaceAppearance.ink)
             }
         }.fixedSize(horizontal: true, vertical: false).environment(\.colorScheme, .dark)
     }
@@ -317,7 +317,7 @@ struct StorageCleanupView: View {
                     .font(.subheadline.weight(.medium))
                 Spacer()
                 Button(L("cleanup.chooseLocation", "选择…")) { showsFolderPicker = true }
-                    .help(store.folderPickerTitle)
+                    .leafHelp(store.folderPickerTitle)
                 if custom {
                     Button(L("cleanup.restoreLocation", "恢复默认")) {
                         if store.isBaidu { store.useDefaultDownloadFolders() } else { store.useDefaultFolders() }
@@ -371,7 +371,7 @@ struct StorageCleanupView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 11))
                         }
                         .buttonStyle(.plain)
-                        .help(L("cleanup.onlyKind", "仅扫描%@", kind.title))
+                        .leafHelp(L("cleanup.onlyKind", "仅扫描%@", kind.title))
                         .accessibilityAddTraits(chosen ? .isSelected : [])
                         .accessibilityIdentifier("cleanup.scope." + kind.rawValue)
                     }
@@ -501,12 +501,12 @@ struct StorageCleanupView: View {
 
     private func categoryColor(_ kind: StorageCleanupKind) -> Color {
         switch kind {
-        case .cache: return .teal
-        case .log: return .blue
+        case .cache: return WorkspaceAppearance.ink.opacity(0.65)
+        case .log: return Color(nsColor: .linkColor)
         case .installer: return .orange
         case .largeFile: return .indigo
         case .download: return .cyan
-        case .wechatAttachment: return .green
+        case .wechatAttachment: return WorkspaceAppearance.ink
         }
     }
 
@@ -523,7 +523,7 @@ struct StorageCleanupView: View {
             .overlay(Capsule().strokeBorder(selected ? WorkspaceAppearance.ink.opacity(0.55) : InterfaceStyle.border.opacity(0.5)).allowsHitTesting(false))
             .contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-        .help(title + " · " + L("cleanup.resultCount", "%d 项 / %@", count, FileItem.formatSize(bytes)))
+        .leafHelp(title + " · " + L("cleanup.resultCount", "%d 项 / %@", count, FileItem.formatSize(bytes)))
     }
 
     private var files: some View {
@@ -533,12 +533,12 @@ struct StorageCleanupView: View {
                 HStack(spacing: 9) {
                     WorkspaceFileGlyph(symbol: categorySymbol(file.rule.kind), color: categoryColor(file.rule.kind))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(file.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(file.url.path)
+                        Text(file.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).leafHelp(file.url.path)
                         Button { model.openContainingFolder(of: file.url) } label: {
                             Label(parent.lastPathComponent, systemImage: "folder").lineLimit(1).truncationMode(.middle)
                         }
                         .font(.caption).foregroundStyle(.secondary).buttonStyle(.plain)
-                        .help(L("action.openContainingFolder", "打开所在文件夹") + "\n" + parent.path)
+                        .leafHelp(L("action.openContainingFolder", "打开所在文件夹") + "\n" + parent.path)
                     }
                 }
             }.width(min: 160, ideal: 260)
@@ -629,10 +629,10 @@ struct StorageCleanupView: View {
         if store.display.pages > 1 {
             HStack(spacing: 8) {
                 Button { store.rebuild(page: store.display.page - 1) } label: { Image(systemName: "chevron.left") }
-                    .help(L("wechat.pagePrev", "上一页")).disabled(store.busy || store.display.page == 0)
+                    .leafHelp(L("wechat.pagePrev", "上一页")).disabled(store.busy || store.display.page == 0)
                 Text("\(store.display.page + 1) / \(store.display.pages)").font(.caption).monospacedDigit()
                 Button { store.rebuild(page: store.display.page + 1) } label: { Image(systemName: "chevron.right") }
-                    .help(L("wechat.pageNext", "下一页")).disabled(store.busy || store.display.page + 1 >= store.display.pages)
+                    .leafHelp(L("wechat.pageNext", "下一页")).disabled(store.busy || store.display.page + 1 >= store.display.pages)
             }
         }
     }
@@ -675,7 +675,7 @@ struct StorageCleanupView: View {
                                 Spacer()
                                 Text(FileItem.formatSize(usage.bytes)).foregroundStyle(.secondary).monospacedDigit()
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).help(usage.url.path).font(.caption)
+                        }.buttonStyle(.plain).leafHelp(usage.url.path).font(.caption)
                     }
                     Button(L("cleanup.defaultFolders", "恢复默认大文件扫描范围")) { store.useDefaultFolders() }.disabled(store.busy)
                     }

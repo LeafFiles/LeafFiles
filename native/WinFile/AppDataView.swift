@@ -186,7 +186,7 @@ struct AppDataCard: View {
                 pasteboard.setString(item.bundleID, forType: .string)
             }
         }
-        .help(item.dataURL.path)
+        .leafHelp(item.dataURL.path)
     }
 
     @ViewBuilder

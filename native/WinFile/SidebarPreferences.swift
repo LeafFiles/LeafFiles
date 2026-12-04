@@ -3,7 +3,23 @@
 // 需求：分类与收藏支持「删除」和「新增」，但只能从**现有**条目里选。
 // 因此这里管理的是"哪些分类在侧边栏显示"，而不是让用户自建分类。
 import Combine
-import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum SidebarGroup: String, CaseIterable, Codable, Transferable {
+    case shortcuts, favorites, workspaces, searches, categories, locations, network, android
+
+    static let contentType = UTType(exportedAs: "local.leaffiles.sidebar-group")
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: contentType)
+            .visibility(.ownProcess)
+    }
+}
+
+enum SidebarGroupInsertionEdge {
+    case before, after
+}
 
 @MainActor
 final class SidebarPreferences: ObservableObject {
@@ -18,7 +34,14 @@ final class SidebarPreferences: ObservableObject {
     /// 用户自定义的分类顺序（存 rawValue；缺失的按默认顺序补在后面）
     @Published private(set) var categoryOrder: [String]
 
+    @Published private(set) var groups: [SidebarGroup]
+    private let groupOrderKey = "SidebarGroupOrder"
+
     private init() {
+        let saved = UserDefaults.standard.stringArray(forKey: groupOrderKey) ?? []
+        var seen = Set<SidebarGroup>()
+        groups = (saved.compactMap(SidebarGroup.init(rawValue:)) + SidebarGroup.allCases)
+            .filter { seen.insert($0).inserted }
         let stored = UserDefaults.standard.stringArray(forKey: hiddenCategoriesKey) ?? []
         hiddenCategories = Set(stored)
         categoryOrder = UserDefaults.standard.stringArray(forKey: categoryOrderKey) ?? []
@@ -41,13 +64,35 @@ final class SidebarPreferences: ObservableObject {
         return shown.isEmpty ? Array(allCategoriesInOrder.prefix(1)) : shown
     }
 
-    /// 移动分类（用于右键「上移/下移」与拖拽排序）
-    func move(_ category: FileCategory, before other: FileCategory) {
+    private func groupOrder(_ current: [SidebarGroup], moving source: SidebarGroup, relativeTo target: SidebarGroup,
+                            edge: SidebarGroupInsertionEdge) -> [SidebarGroup] {
+        guard source != target, let from = current.firstIndex(of: source),
+              let targetIndex = current.firstIndex(of: target) else { return current }
+        var ordered = current
+        ordered.move(fromOffsets: IndexSet(integer: from), toOffset: targetIndex + (edge == .after ? 1 : 0))
+        return ordered
+    }
+
+    func canMoveGroup(_ source: SidebarGroup, relativeTo target: SidebarGroup, edge: SidebarGroupInsertionEdge,
+                      among visible: [SidebarGroup]? = nil) -> Bool {
+        let current = visible ?? groups
+        return groupOrder(current, moving: source, relativeTo: target, edge: edge) != current
+    }
+
+    func moveGroup(_ source: SidebarGroup, relativeTo target: SidebarGroup, edge: SidebarGroupInsertionEdge) {
+        let ordered = groupOrder(groups, moving: source, relativeTo: target, edge: edge)
+        guard ordered != groups else { return }
+        groups = ordered
+        UserDefaults.standard.set(ordered.map(\.rawValue), forKey: groupOrderKey)
+    }
+
+    func moveVisibleCategories(from offsets: IndexSet, to destination: Int) {
+        var visible = visibleCategories
+        visible.move(fromOffsets: offsets, toOffset: destination)
         var ordered = allCategoriesInOrder
-        guard let from = ordered.firstIndex(of: category),
-              let to = ordered.firstIndex(of: other), from != to else { return }
-        ordered.remove(at: from)
-        ordered.insert(category, at: to > from ? to : to)
+        let shown = Set(visible)
+        let slots = ordered.indices.filter { shown.contains(ordered[$0]) }
+        for (index, category) in zip(slots, visible) { ordered[index] = category }
         categoryOrder = ordered.map(\.rawValue)
         persist()
     }
@@ -100,6 +145,8 @@ final class SidebarPreferences: ObservableObject {
     /// 恢复为默认（全部显示 + 默认顺序）
     func resetToDefault() {
         hiddenCategories.removeAll()
+        groups = SidebarGroup.allCases
+        UserDefaults.standard.removeObject(forKey: groupOrderKey)
         categoryOrder = []
         persist()
     }

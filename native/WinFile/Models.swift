@@ -58,19 +58,17 @@ enum FileCategory: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    /// 侧边栏配色（沿用原网页版主题色）
+    /// 侧栏、搜索及文件工具共用的分类图标色。
     var tint: NSColor {
         switch self {
         case .folder: return NSColor(srgbRed: 0.94, green: 0.71, blue: 0.16, alpha: 1)
-        case .image: return NSColor(srgbRed: 0.18, green: 0.70, blue: 0.27, alpha: 1)
+        case .image, .spreadsheet, .code: return .systemBlue
         case .video: return NSColor(srgbRed: 0.91, green: 0.35, blue: 0.05, alpha: 1)
         case .audio: return NSColor(srgbRed: 0.61, green: 0.21, blue: 0.71, alpha: 1)
         case .document: return NSColor(srgbRed: 0.11, green: 0.49, blue: 0.84, alpha: 1)
-        case .spreadsheet: return NSColor(srgbRed: 0.18, green: 0.62, blue: 0.27, alpha: 1)
         case .presentation: return NSColor(srgbRed: 0.91, green: 0.35, blue: 0.05, alpha: 1)
         case .pdf: return NSColor(srgbRed: 0.79, green: 0.16, blue: 0.16, alpha: 1)
         case .archive: return NSColor(srgbRed: 0.72, green: 0.53, blue: 0.04, alpha: 1)
-        case .code: return NSColor(srgbRed: 0.04, green: 0.45, blue: 0.52, alpha: 1)
         case .app: return NSColor(srgbRed: 0.26, green: 0.39, blue: 0.92, alpha: 1)
         case .font: return NSColor(srgbRed: 0.44, green: 0.28, blue: 0.91, alpha: 1)
         case .disk: return NSColor(srgbRed: 0.29, green: 0.31, blue: 0.34, alpha: 1)

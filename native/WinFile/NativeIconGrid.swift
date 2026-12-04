@@ -158,6 +158,7 @@ struct NativeIconGrid: NSViewRepresentable {
             let styleChanged = self.environment.locale != environment.locale
                 || self.environment.colorScheme != environment.colorScheme
                 || self.environment.colorSchemeContrast != environment.colorSchemeContrast
+                || self.environment.leafHoverHelpEnabled != environment.leafHoverHelpEnabled
             let oldSelection = self.selectedIDs
             let oldCutIDs = self.cutIDs
             self.items = items

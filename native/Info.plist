@@ -57,9 +57,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.9.0</string>
+	<string>3.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>33</string>
+	<string>42</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -108,6 +108,30 @@
 			<key>NSServiceDescription</key>
 			<string>Show selected files or folders in a new LeafFiles tab.</string>
 		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Add to LeafFiles Shelf</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>addToLeafFilesShelf</string>
+			<key>NSPortName</key>
+			<string>LeafFiles</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSFilenamesPboardType</string>
+				<string>public.file-url</string>
+			</array>
+			<key>NSServiceDescription</key>
+			<string>Collect the selected files and folders in the LeafFiles shelf.</string>
+		</dict>
 	</array>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
@@ -129,6 +153,17 @@
 	<integer>0</integer>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>local.leaffiles.sidebar-group</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

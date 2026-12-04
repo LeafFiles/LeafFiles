@@ -91,11 +91,35 @@ final class TableColumnPreferences: NSObject {
     }
 }
 
-enum IconGridStyle {
-    case icons, cards
+enum GridDensity: String, CaseIterable, Codable {
+    case compact, standard, large
 
-    var pitch: CGFloat { self == .cards ? 158 : 116 }
-    var columnPitch: CGFloat { self == .cards ? 156 : 114 }
+    static let defaultsKey = "IconGridDensity"
+    static var preferred: Self { Self(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .standard }
+    var title: String {
+        switch self {
+        case .compact: return L("review.view.compact", "紧凑")
+        case .standard: return L("review.view.standard", "标准")
+        case .large: return L("review.view.large", "大预览")
+        }
+    }
+    var scale: CGFloat {
+        switch self {
+        case .compact: return 0.84
+        case .standard: return 1
+        case .large: return 1.35
+        }
+    }
+}
+
+struct IconGridStyle: Hashable {
+    let isCard: Bool
+    var density: GridDensity = .standard
+
+    static let icons = Self(isCard: false)
+    static let cards = Self(isCard: true)
+    var pitch: CGFloat { ((isCard ? 158 : 116) * density.scale).rounded() }
+    var columnPitch: CGFloat { ((isCard ? 156 : 114) * density.scale).rounded() }
     // Store free placement in the original icon grid's coordinate system.
     var storedPositionScale: CGSize {
         CGSize(width: columnPitch / Self.icons.columnPitch, height: pitch / Self.icons.pitch)

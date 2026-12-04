@@ -1,4 +1,9 @@
 /* LeafFiles 简体中文字符串（开发语言） */
+"review.favorites.unavailable" = "暂不可用";
+"review.drop.move" = "移动到「%@」";
+"review.drop.copy" = "复制到「%@」";
+"review.drop.arrange" = "调整图标位置";
+"review.drop.unchanged" = "保留原位";
 "app.name" = "LeafFiles";
 
 /* 侧边栏 */
@@ -218,6 +223,8 @@
 
 /* 设置 */
 "settings.general" = "通用";
+"settings.hoverHelp" = "悬停文字提示";
+"settings.hoverHelp.detail" = "指针停留时，显示按钮说明、完整路径等提示。";
 "settings.back" = "返回";
 "settings.privacy" = "隐私与授权";
 "settings.about" = "关于";
@@ -384,6 +391,11 @@
 "android.storage.unavailable" = "无法读取存储位置，请解锁手机并选择 USB「文件传输」。";
 "android.retry" = "重试";
 "android.transfer.uploading" = "正在上传到设备";
+"android.clipboard.copying" = "正在设备上复制";
+"android.clipboard.moving" = "正在设备上移动";
+"android.clipboard.copied" = "已复制 %d/%d 项";
+"android.clipboard.moved" = "已移动 %d/%d 项";
+"android.clipboard.moveInProgress" = "正在移动这些文件";
 "android.transfer.downloading" = "正在下载到本机";
 "android.transfer.working" = "传输中…";
 "status.androidDevice" = "正在读取设备存储…";
@@ -879,6 +891,31 @@
 "sort.ascending" = "升序";
 "sort.switchDescending" = "当前升序，点击切换为降序";
 "sort.switchAscending" = "当前降序，点击切换为升序";
+"toolbar.back.detail" = "返回上一个浏览位置。";
+"toolbar.forward.detail" = "再次打开后退前的位置。";
+"toolbar.up.detail" = "打开当前目录的上一级文件夹（⌘↑）。";
+"toolbar.reload.detail" = "更新当前位置显示的内容。";
+"toolbar.organize.detail" = "批量重命名、搜索或查找重复文件。";
+"toolbar.sortDirection" = "排序方向";
+"toolbar.sortField.detail" = "当前按%@排序。点按可更改排序方式。";
+"toolbar.layout.detail" = "当前使用%@视图。点按可更改显示方式。";
+"toolbar.transfers.detail" = "查看本地文件复制和移动的进度与结果。";
+"toolbar.manageSidebar.detail" = "选择要显示的文件分类，或调整个人收藏的顺序。";
+"toolbar.sidebar.hide.detail" = "收起位置和收藏夹列表，为文件留出更多空间。";
+"toolbar.sidebar.show.detail" = "在侧边栏中访问常用位置、收藏夹和文件分类。";
+"toolbar.inspector.hide.detail" = "收起右侧的信息面板，为文件留出更多空间。";
+"toolbar.inspector.show.detail" = "查看所选项目的详细信息，或查看当前文件夹的信息。";
+"toolbar.search.detail" = "按名称搜索文件，也可筛选类型、日期和大小（⌘F）。";
+"toolbar.settingsBack.detail" = "关闭设置，返回之前的浏览位置（⌘W）。";
+"tabs.new.detail" = "在新标签页打开主页（⌘T）。";
+"tabs.close.detail" = "关闭「%@」标签页。";
+"tabs.closeActive.detail" = "关闭当前标签页「%@」（⌘W）。";
+"tabs.closeLast.detail" = "关闭「%@」，并在新标签页打开主页。";
+"tabs.all.detail" = "切换标签页，或管理固定和最近关闭的标签页。";
+"tabs.split.open.detail" = "选择左右或上下分屏，同时查看两个标签页。";
+"tabs.split.close.detail" = "回到单栏浏览，保留两个标签页。";
+"tabs.split.orientation.detail" = "当前为%@。点按可改变两栏的排列方向。";
+"tabs.split.actions.detail" = "保存或比较两栏打开的本地文件夹。";
 "layout.switchDetails" = "切换为列表视图";
 "layout.switchIcons" = "切换为图标视图";
 
@@ -941,6 +978,7 @@
 "status.filteredSearch" = "找到 %d 项符合条件的结果";
 
 "folderPicker.title" = "添加到个人收藏";
+"picker.completionHint" = "↑↓ 选择，Tab 补全下一级，回车前往";
 "folderPicker.hint" = "双击进入文件夹，按住 ⌘ 可多选；也可直接添加当前文件夹。";
 "folderPicker.invalid" = "请选择可读取的本地文件夹。";
 "folderPicker.path" = "输入文件夹路径";
@@ -1479,6 +1517,14 @@
 "shelf.checking" = "正在检查";
 "shelf.missing" = "暂不可用";
 "shelf.copyTo" = "复制到…";
+"shelf.sendTo" = "送到文件夹";
+"shelf.recentDestinations" = "近期目标";
+"shelf.copyDestinations" = "复制到";
+"shelf.moveDestinations" = "移动到";
+"shelf.chooseDestination" = "选择文件夹…";
+"shelf.destinationUnavailable" = "目标文件夹已离线、移动或被替换。请重新连接或另选文件夹。\n%@";
+"shelf.copyQueued" = "已将 %d 项加入复制队列，目标为 %@";
+"shelf.moveQueued" = "已将 %d 项加入移动队列，目标为 %@";
 "shelf.moveTo" = "移动到…";
 "shelf.transferBusy" = "请等待当前文件操作完成。";
 "shelf.dock" = "停靠位置";
@@ -1536,6 +1582,10 @@
 "docBrowser.choose" = "选择左侧文件以预览";
 "docBrowser.open" = "浏览文档…";
 "docBrowser.title" = "浏览文档";
+"review.view.density" = "预览大小";
+"review.view.compact" = "紧凑";
+"review.view.standard" = "标准";
+"review.view.large" = "大预览";
 "folderDisplay.covers" = "用照片作为子文件夹封面";
 "folderDisplay.remember" = "记住此文件夹的显示方式";
 "folderDisplay.reset" = "恢复此文件夹的默认显示方式";
@@ -1660,3 +1710,42 @@
 "analysis.automaticHint" = "打开软件清理会自动分析这台 Mac 上的应用。";
 "analysis.discovering" = "正在识别本机软件…";
 "analysis.viewCount" = "查看分析（%d）";
+"layout.columns" = "分栏";
+"sidebar.favorite.rename" = "修改收藏显示名称";
+"sidebar.favorite.reset" = "恢复文件夹名称";
+"sidebar.group.drag" = "拖动以调整导航分组顺序";
+"sidebar.shortcuts" = "快捷导航";
+"finder.info.failed" = "无法打开访达简介。";
+
+"transfer.uploadInto" = "上传到「%@」";
+"transfer.moveInto" = "移动到「%@」";
+"transfer.copyInto" = "复制到「%@」";
+"transfer.chooseMoveOne" = "移动「%@」";
+"transfer.chooseMoveMany" = "移动 %d 个项目";
+"split.activePane" = "当前操作栏";
+"split.localDisk" = "本机";
+"split.selectedCount" = "已选 %d 项";
+"transfer.activeCount" = "传输中心 · %d 项未完成";
+"transfer.sourceFolders" = "%d 个来源文件夹";
+"transfer.movedCount" = "已移动 %d 项";
+"transfer.copiedCount" = "已复制 %d 项";
+"transfer.alreadyThere" = "%d 项已在目标文件夹";
+"transfer.wasCancelled" = "已取消";
+"transfer.failedCount" = "%d 项失败";
+"transfer.waitingFor" = "等待%@ · %d 项";
+
+"shelf.collection.nameRequired" = "请输入分组名称。";
+"shelf.collection.duplicate" = "已有同名分组，请换一个名称。";
+"shelf.collection.all" = "所有项目";
+"shelf.collection.ungrouped" = "未分组";
+"shelf.collection.filter" = "查看分组";
+"shelf.collection.create" = "新建分组…";
+"shelf.collection.rename" = "重命名分组…";
+"shelf.collection.dissolve" = "解散分组";
+"shelf.collection.dissolveHint" = "「%@」中的项目将保留在中转区的「未分组」里。";
+"shelf.collection.move" = "移至分组";
+"shelf.collection.emptyHint" = "拖入或粘贴文件，或从「所有项目」将已有文件移至此处。";
+"shelf.collection.newTitle" = "新建分组";
+"shelf.collection.renameTitle" = "重命名分组";
+"shelf.collection.name" = "分组名称";
+"shelf.collection.fromSelection" = "从所选项目新建分组…";

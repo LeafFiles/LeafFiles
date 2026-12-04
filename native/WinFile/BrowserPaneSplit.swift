@@ -13,6 +13,80 @@ enum BrowserSplitAxis: CaseIterable, Hashable {
     }
 }
 
+struct SplitPaneHeading: View {
+    @ObservedObject var model: BrowserModel
+    let active: Bool
+    let activate: () -> Void
+    @State private var volume: (directory: URL, name: String)?
+
+    var body: some View {
+        let directory = model.transferDirectory
+        let path = directory.map(FileSystemService.abbreviate) ?? model.windowSubtitle
+        Button(action: activate) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if let directory {
+                        let components = directory.pathComponents
+                        let mounted = components.starts(with: ["/", "Volumes"]) && components.count >= 3
+                        let drive = volume?.directory == directory ? volume?.name : nil
+                        Label(drive ?? (mounted ? components[2] : L("split.localDisk", "本机")),
+                              systemImage: mounted ? "externaldrive" : "internaldrive")
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        let tail = mounted ? Array(components.dropFirst(3)) : (path as NSString).pathComponents.filter { $0 != "/" }
+                        Text(tail.isEmpty ? "/" : tail.suffix(2).joined(separator: " › "))
+                            .fontWeight(active ? .semibold : .regular).lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Text(path).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 0)
+                if active { Text(L("split.activePane", "当前操作栏")).font(.caption2).fixedSize() }
+            }.padding(.horizontal, 10).frame(height: 38).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).font(.caption)
+        .foregroundStyle(active ? WorkspaceAppearance.ink : .secondary)
+        .background(active ? WorkspaceAppearance.ink.opacity(0.08) : .clear)
+        .leafHelp(path).accessibilityLabel(path).accessibilityAddTraits(active ? .isSelected : [])
+        .task(id: directory) {
+            guard let directory else { return }
+            let name = await Task.detached(priority: .utility) {
+                try? directory.resourceValues(forKeys: [.volumeNameKey]).volumeName
+            }.value
+            if !Task.isCancelled, let name { volume = (directory, name) }
+        }
+    }
+}
+
+struct SplitTransferActions: View {
+    @ObservedObject var source: BrowserModel
+    @ObservedObject var target: BrowserModel
+    let direction: String
+
+    var body: some View {
+        if source.transferDirectory != nil, let destination = target.transferDirectory, !source.selectedIDs.isEmpty {
+            Divider()
+            let path = FileSystemService.abbreviate(destination)
+            HStack(spacing: 8) {
+                Text(L("split.selectedCount", "已选 %d 项", source.selectedIDs.count)).fixedSize()
+                Image(systemName: direction).accessibilityHidden(true)
+                Text(path).lineLimit(1).truncationMode(.middle).leafHelp(destination.path)
+                Spacer(minLength: 0)
+                Button(L("action.copy", "复制")) { source.transferSelection(to: target, mode: .copy) }
+                    .leafHelp(L("transfer.copyInto", "复制到「%@」", path))
+                    .accessibilityLabel(L("transfer.copyInto", "复制到「%@」", path))
+                    .accessibilityIdentifier("split.copyToOther")
+                Button(L("transfer.move", "移动文件")) { source.transferSelection(to: target, mode: .move) }
+                    .leafHelp(L("transfer.moveInto", "移动到「%@」", path))
+                    .accessibilityLabel(L("transfer.moveInto", "移动到「%@」", path))
+                    .accessibilityIdentifier("split.moveToOther")
+            }
+            .disabled(!source.canTransferSelection(to: target))
+            .controlSize(.small).font(.callout)
+            .padding(.horizontal, 10).padding(.vertical, 6).background(InterfaceStyle.chrome)
+        }
+    }
+}
+
 /// Switching layout keeps the same native tab hosts in place.
 struct BrowserPaneSplit<First: View, Second: View>: View {
     let axis: BrowserSplitAxis

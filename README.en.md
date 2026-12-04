@@ -9,12 +9,15 @@
 [![License: LeafFiles 1.0](https://img.shields.io/badge/License-LeafFiles%201.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-black.svg)](#installation)
 [![Swift](https://img.shields.io/badge/Swift-5-orange.svg)](#tech-stack)
-[![Tests](https://img.shields.io/badge/tests-1664%20passing-brightgreen.svg)](#testing)
+[![Native tests](https://img.shields.io/badge/tests-native%20suite-blue.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/LeafFiles/LeafFiles)](../../releases/latest)
 
 LeafFiles brings everyday file browsing and organization into one window. Switch between folders in tabs, find files with the path bar and categories, review storage usage, organize app attachments and manage Android files. Supports Simplified Chinese, English and macOS dark mode.
 
-![Main window](docs/screenshots/interface-refresh.jpg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/release-3.0-files-dark.png">
+  <img src="docs/screenshots/release-3.0-home.png" alt="LeafFiles 3.0 main window. The light example shows Home. The dark example shows file cards and the inspector.">
+</picture>
 
 ## License
 
@@ -50,9 +53,19 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 ## Project status and maintenance
 
-As of October 26, 2026, the recent fixes have passed regression checks, with no obvious issues found in local use. LeafFiles will stay focused on browsing, organizing and managing files. Future work will prioritize interface improvements, performance and bug fixes; unrelated features are outside the project’s scope. Please report any issues on [GitHub](https://github.com/LeafFiles/LeafFiles/issues).
+LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v2.9.0
+## What’s new in v3.0.0
+
+Version 3.0 redesigns Home, the sidebar and the inspector. In a folder, choose **View As → Columns** to follow its hierarchy, or switch to Cards for larger photo and PDF previews.
+
+- **Arrange your sidebar.** Drag the three-line handle beside a group heading. A blue line shows where the group will land. Click the heading or its arrow to collapse the group.
+- **Collect files from Finder.** Choose **Services → Add to LeafFiles Shelf** to group files from different folders by project. Copy or move a selection to one of your last five successful destinations.
+- **See what a button does.** Hover over the sort direction button to see the current order and what a click will change. Turn tips off in **Settings → General → Hover tooltips**.
+
+[Full v3.0.0 release notes in English](docs/releases/v3.0.0.md#english) · [Release verification](docs/qa/2026-12-04-release-3.0.0.md)
+
+### v2.9.0
 
 Open **Storage Cleanup → Software Cleanup** to analyze apps installed on this Mac. Browse their data folders and attributed downloads, or open QQ’s received-files view. File Shelf previews, search, split-workspace comparison and the transfer center have also been updated.
 
@@ -173,6 +186,7 @@ See the [v2.2.0 release notes](docs/releases/v2.2.0.md), [release QA record](doc
 
 ### Saved workspaces and folder comparison
 
+- Each pane shows its path. Select files in the active folder to see the item count, direction, and destination. **Copy** keeps the originals. **Move Files** moves them to the other folder. Conflicting names are kept as separate items. In a single pane, right-click the files and choose **Move To…**, then verify the folder in the picker. Use ⌘Z to undo a completed local move.
 - Open two folders in split view and choose **Save workspace** from the menu beside the grouped tabs. Open the saved pair from the sidebar to restore its folders, orientation, and focused pane. Right-click to rename or remove it. If a folder has moved or its drive is offline, you can reconnect that pane.
 - Choose **Compare panes** from the same menu. Filter by status or switch to **All items** to select ordinary files for byte-by-byte verification. Comparison supports local and directly attached drives. Symbolic links, nested mounts, and packages appear as skipped entries.
 - Check the source and destination, select missing files or empty folders, then choose **Preview copy**. Review the paths, count, and size before writing. Files retain their relative paths. If a destination appears after the preview, LeafFiles reports a conflict. Overlapping folders support read-only comparison.
@@ -181,6 +195,7 @@ See the [v2.2.0 release notes](docs/releases/v2.2.0.md), [release QA record](doc
 
 ### Folder views, document browsing, and handoff
 
+- Icon and card views offer compact, standard, and large previews. Choose a density in the layout menu and save it with the folder’s display settings. File Search shows matches as they arrive and keeps existing results available while a larger scan runs.
 - In a local folder, open the layout menu and choose **Remember Display for This Folder** to restore its layout and sort order across tabs. In Cards view, you can also enable photo covers for the subfolders in this folder.
 - Choose **Browse Documents…** in the same menu to expand folders and preview documents side by side. The arrow keys change the selection and the full path stays visible.
 - In the File Shelf, select files and choose **Create ZIP…** to package items from multiple folders. **Show Archive** reveals the result. **WeChat Files** on the home page opens the local attachment browser.
@@ -191,12 +206,12 @@ See the [v2.2.0 release notes](docs/releases/v2.2.0.md), [release QA record](doc
 | Feature | Details |
 | --- | --- |
 | **Tabs** | Multiple tabs per window, each with its own directory, history, sort order and selection. `⌘T` to open, `⌘W` to close, right-click for "Close Others / Duplicate Tab". Use the split button to view two tabs side by side as a group. Opening or switching to another tab leaves the pair intact. |
-| **Path bar** | Breadcrumb of the current path; double-click to type. Supports `~`. Live suggestions while typing: `Tab` to complete, `↑↓` to move, `Enter` to go |
-| **File views** | Choose Details, Icons, or Cards in the toolbar view menu. Icons uses a compact grid. Cards shows larger photo and PDF previews. |
+| **Path bar** | Click the blank area or the pencil to enter a path. Supports `~`. Use the arrow keys to select a suggestion, Tab to complete it and Return to go there. |
+| **File views** | Folders support Details, Icons, Cards and Columns. Icons and Cards offer three preview sizes. Columns shows the folder hierarchy side by side. Select a subfolder to see its contents in the next column. |
 | **Categories** | 15 types — images, video, music, documents, spreadsheets, presentations, PDF, archives, code, ebooks, design assets, databases, fonts, disk images, executables — each with a count badge |
 | **Search** | Dedicated native search sheet with an in-app scope picker, combined name/type/extension/size/date filters, cancellation and result location in a new tab |
 | **Languages** | Follows system language by default. Choose Simplified Chinese or English in Settings → General → Language; changes apply immediately and persist. Unsupported system languages fall back to English |
-| **Dark mode** | Uses system semantic colors throughout, follows the system automatically |
+| **Dark mode** | Home, file views and the inspector follow the macOS light or dark appearance. |
 
 ### File operations
 
@@ -410,7 +425,7 @@ Only files exposed by the phone are visible. App-private data, `Android/data` an
 
 Drag folders from LeafFiles’s detail list, icon view, or Finder into the sidebar. The highlighted area adds shortcuts without copying or moving the originals. Existing folders are deduplicated; regular files and application bundles are rejected.
 
-The Add Folder actions in the sidebar, its context menu, Manage Sidebar, and Settings use LeafFiles’s own folder picker. Double-click to browse, enter a path (including `~`), go up, show hidden folders, filter the current directory, or select multiple sibling folders with ⌘. Cancelling leaves the browsing tab unchanged.
+Choose Add Folder in a favorite’s context menu or in Manage Sidebar to open the folder picker. Double-click a folder to browse, press Tab to complete a path, or use ⌘ to select multiple sibling folders.
 
 ### Android connection updates and opening files
 

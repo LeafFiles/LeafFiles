@@ -1,5 +1,45 @@
 import SwiftUI
 
+enum LeafButtonHelpPreference {
+    static let key = "InterfaceShowsButtonHelp"
+    static var isEnabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+}
+
+private struct LeafHoverHelpKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var leafHoverHelpEnabled: Bool {
+        get { self[LeafHoverHelpKey.self] }
+        set { self[LeafHoverHelpKey.self] = newValue }
+    }
+}
+
+/// Observe the preference once at each hosting root, including tabs and floating panels.
+private struct LeafHoverHelpScope: ViewModifier {
+    @AppStorage(LeafButtonHelpPreference.key) private var enabled = true
+
+    func body(content: Content) -> some View {
+        content.environment(\.leafHoverHelpEnabled, enabled)
+    }
+}
+
+private struct LeafNativeHelp: ViewModifier {
+    let text: String
+    @Environment(\.leafHoverHelpEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content.help(enabled ? text : "")
+            .accessibilityHint(Text(verbatim: text))
+    }
+}
+
+extension View {
+    func applyHoverHelpPreference() -> some View { modifier(LeafHoverHelpScope()) }
+    func leafHelp(_ text: String) -> some View { modifier(LeafNativeHelp(text: text)) }
+}
+
 /// Shared native surfaces use semantic colors so light, dark and increased
 /// contrast appearances retain the same hierarchy.
 enum InterfaceStyle {
@@ -11,6 +51,21 @@ enum InterfaceStyle {
     static let softAccent = Color.primary.opacity(0.06)
     static let content = Color(nsColor: .textBackgroundColor)
     static let border = Color(nsColor: .separatorColor)
+}
+
+/// Use the window material only for chrome. File content keeps its solid canvas.
+struct WorkspaceChrome: View {
+    let material: Material
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        if reduceTransparency || contrast == .increased {
+            InterfaceStyle.chrome
+        } else {
+            Rectangle().fill(material)
+        }
+    }
 }
 
 struct InsetSurface: ViewModifier {
@@ -52,7 +107,7 @@ struct CleanupMetricCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(InterfaceStyle.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(InterfaceStyle.border.opacity(0.6)))
-        .help(detail)
+        .leafHelp(detail)
         .accessibilityElement(children: .combine)
     }
 }
@@ -108,7 +163,7 @@ struct ActiveFilterChip: View {
             .background(InterfaceStyle.softAccent, in: Capsule())
         }
         .buttonStyle(.plain)
-        .help(L("search.removeFilter", "移除条件：%@", title))
+        .leafHelp(L("search.removeFilter", "移除条件：%@", title))
         .accessibilityLabel(L("search.removeFilter", "移除条件：%@", title))
     }
 }
@@ -135,14 +190,17 @@ struct LeafToolbarButtonStyle: ButtonStyle {
     private struct ToolbarButtonBody: View {
         let configuration: ButtonStyle.Configuration
         let enabled: Bool
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var hovering = false
         var body: some View {
             configuration.label
-                .foregroundStyle(enabled ? (configuration.role == .destructive && (hovering || configuration.isPressed) ? Color.red : Color.primary) : Color.secondary.opacity(0.45))
-                .frame(minWidth: 18, minHeight: 24)
-                .background(enabled && (hovering || configuration.isPressed) ? InterfaceStyle.softAccent : .clear,
-                            in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(RoundedRectangle(cornerRadius: 6))
+                .foregroundStyle(enabled ? (configuration.role == .destructive && (hovering || configuration.isPressed) ? Color.red : Color.primary) : Color(nsColor: .disabledControlTextColor))
+                .frame(minWidth: 26, minHeight: 26)
+                .background(Color.primary.opacity(enabled ? (configuration.isPressed ? 0.14 : hovering ? 0.07 : 0) : 0),
+                            in: RoundedRectangle(cornerRadius: 7))
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+                .animation(reduceMotion || configuration.isPressed ? nil : .spring(response: 0.25, dampingFraction: 1), value: configuration.isPressed)
+                .contentShape(Rectangle())
                 .onHover { hovering = $0 }
         }
     }

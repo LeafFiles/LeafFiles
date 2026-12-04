@@ -3,6 +3,7 @@ import SwiftUI
 struct FolderPickerSheet: View {
     @ObservedObject private var localization = Localization.shared
     @StateObject private var browser: FolderPickerModel
+    @StateObject private var pathRegions = PathEditingRegions()
     @Environment(\.dismiss) private var dismiss
     @State private var showingNewFolder = false
     @State private var newFolderName = ""
@@ -11,6 +12,7 @@ struct FolderPickerSheet: View {
     private let pickerTitle: String
     private let singleFolder: Bool
     private var opensFolders = false
+    private var actionTitle: String?
 
     init(initialDirectory: URL? = nil, onOpen: @escaping ([URL]) -> Void) {
         _browser = StateObject(wrappedValue: FolderPickerModel(initialDirectory: initialDirectory))
@@ -30,10 +32,11 @@ struct FolderPickerSheet: View {
         }
     }
 
-    init(initialDirectory: URL? = nil, title: String, onSelect: @escaping (URL) -> String?) {
+    init(initialDirectory: URL? = nil, title: String, actionTitle: String? = nil, onSelect: @escaping (URL) -> String?) {
         _browser = StateObject(wrappedValue: FolderPickerModel(initialDirectory: initialDirectory))
         pickerTitle = title
         singleFolder = true
+        self.actionTitle = actionTitle
         self.onChoose = { urls in
             guard urls.count == 1, let url = urls.first else { return L("cleanup.chooseOne", "请选择一个文件夹。") }
             return onSelect(url)
@@ -48,6 +51,17 @@ struct FolderPickerSheet: View {
         onChoose = onSelectMany
     }
 
+    private var chooseTitle: String {
+        if let actionTitle { return actionTitle }
+        if singleFolder { return L("cleanup.choose", "选择此文件夹") }
+        if opensFolders {
+            return browser.selectedPaths.isEmpty ? L("folderPicker.openCurrent", "打开当前文件夹")
+                : L("folderPicker.openSelected", "打开 %d 个文件夹", browser.candidates.count)
+        }
+        return browser.selectedPaths.isEmpty ? L("folderPicker.addCurrent", "添加当前文件夹")
+            : L("folderPicker.addSelected", "添加 %d 个文件夹", browser.candidates.count)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(pickerTitle).font(.headline)
@@ -57,17 +71,15 @@ struct FolderPickerSheet: View {
                 Button { browser.navigate(to: browser.directory.deletingLastPathComponent()) } label: {
                     Image(systemName: "arrow.up")
                 }
-                .help(L("action.up", "向上"))
+                .leafHelp(L("action.up", "向上"))
                 .disabled(browser.directory.path == "/" || browser.isWorking)
                 Button { browser.navigate(to: FileSystemService.realHomeDirectory()) } label: {
                     Image(systemName: "house")
-                }.help(L("view.home", "主页"))
+                }.leafHelp(L("view.home", "主页"))
                     .disabled(browser.isWorking)
-                TextField(L("folderPicker.path", "输入文件夹路径"), text: $browser.pathText)
-                    .textFieldStyle(.roundedBorder).onSubmit { browser.openPath() }
-                    .accessibilityIdentifier("folderPicker.path")
+                pathField
                 Button(L("folderPicker.go", "前往")) { browser.openPath() }
-            }.disabled(browser.isCreating)
+            }.disabled(browser.isCreating).zIndex(1)
             HStack {
                 TextField(L("folderPicker.search", "筛选当前目录中的文件夹"), text: $browser.search)
                     .textFieldStyle(.roundedBorder)
@@ -77,7 +89,7 @@ struct FolderPickerSheet: View {
             Table(browser.visibleFolders.map { FolderPickerEntry(url: $0) }, selection: $browser.selectedPaths) {
                 TableColumn(L("column.name", "名称")) { entry in
                     Label(entry.url.lastPathComponent, systemImage: "folder.fill")
-                        .help(entry.url.path)
+                        .leafHelp(entry.url.path)
                 }
             }
             .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { ids in
@@ -114,17 +126,17 @@ struct FolderPickerSheet: View {
                 }
                 .disabled(!browser.canCreateFolder)
                 .accessibilityIdentifier("folderPicker.newFolder")
-                Text((browser.directory.path as NSString).abbreviatingWithTildeInPath)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                let destination = singleFolder ? browser.candidates.first ?? browser.directory : browser.directory
+                Text((destination.path as NSString).abbreviatingWithTildeInPath)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).leafHelp(destination.path)
                 Spacer()
                 Button(L("button.cancel", "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
                     .disabled(browser.isCreating)
-                Button(opensFolders ? (browser.selectedPaths.isEmpty ? L("folderPicker.openCurrent", "打开当前文件夹") : L("folderPicker.openSelected", "打开 %d 个文件夹", browser.candidates.count)) : singleFolder ? L("cleanup.choose", "选择此文件夹") : browser.selectedPaths.isEmpty ? L("folderPicker.addCurrent", "添加当前文件夹")
-                       : L("folderPicker.addSelected", "添加 %d 个文件夹", browser.candidates.count)) {
+                Button(chooseTitle) {
                     if let error = onChoose(browser.candidates) { browser.errorMessage = error }
                     else { dismiss() }
                 }
-                .disabled(browser.isWorking || !browser.canChooseDirectory || browser.candidates.isEmpty)
+                .disabled(!browser.canUseDisplayedDirectory || browser.candidates.isEmpty)
                 .accessibilityIdentifier("folderPicker.choose")
             }
         }
@@ -132,6 +144,36 @@ struct FolderPickerSheet: View {
         .onAppear { browser.navigate(to: browser.directory) }
         .onDisappear { browser.cancelLoading() }
         .sheet(isPresented: $showingNewFolder) { newFolderSheet }
+    }
+
+    private var pathField: some View {
+        PathField(text: $browser.pathText, regions: pathRegions, suggestions: browser.pathSuggestions,
+                  onSubmit: { text in browser.pathText = text; browser.openPath() },
+                  onCancel: {
+                      if browser.pathText == browser.directory.path && browser.pathSuggestions.isEmpty { dismiss() }
+                      else {
+                          browser.dismissSuggestions()
+                          browser.pathText = browser.directory.path
+                          browser.errorMessage = nil
+                      }
+                  },
+                  onTextChange: browser.editPath,
+                  onAcceptSuggestion: { suggestion, _ in browser.editPath(suggestion.path + "/") },
+                  focusOnMount: false, onOutsideClick: browser.dismissSuggestions)
+            .frame(maxWidth: .infinity).frame(height: 24)
+            .accessibilityLabel(L("folderPicker.path", "输入文件夹路径"))
+            .accessibilityIdentifier("folderPicker.path")
+            .overlay(alignment: .topLeading) {
+                if !browser.pathSuggestions.isEmpty {
+                    PathSuggestionList(suggestions: browser.pathSuggestions, regions: pathRegions,
+                                       keyboardHint: L("picker.completionHint", "↑↓ 选择，Tab 补全下一级，回车前往")) { suggestion in
+                        pathRegions.highlightedPath = nil
+                        browser.navigate(to: URL(fileURLWithPath: suggestion.path, isDirectory: true))
+                    }
+                    .background(PathSuggestionRegion(regions: pathRegions))
+                    .offset(y: 27)
+                }
+            }
     }
 
     private var newFolderSheet: some View {

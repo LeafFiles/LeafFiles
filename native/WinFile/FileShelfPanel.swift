@@ -318,7 +318,7 @@ final class FileShelfPanel: ObservableObject {
         grip.orientation = orientation
         grip.isBordered = false
         grip.title = ""
-        grip.toolTip = L("shelf.grip.hint", "单击展开，上下拖动调整位置，也可拖入文件。")
+        grip.configureHelp(L("shelf.grip.hint", "单击展开，上下拖动调整位置，也可拖入文件。"))
         grip.setAccessibilityLabel(L("shelf.expand", "展开中转区"))
         grip.setAccessibilityIdentifier("shelf.side.handle")
         grip.target = self
@@ -326,7 +326,7 @@ final class FileShelfPanel: ObservableObject {
         grip.registerForDraggedTypes(FileShelfDrop.pasteboardTypes + [.init(FileShelfDrop.qtMarker.identifier)])
         grip.onPrivateDrag = { [weak self] in self?.showPrivateDragHint() }
         grip.onDropTargetChanged = { [weak self] in self?.updateDropTarget($0) }
-        grip.onFileDrop = { [weak self] urls, skipped in self?.addDroppedFiles(urls, unreadable: skipped) }
+        grip.onFileDrop = { [weak self] urls, skipped in self?.collectFiles(urls, unreadable: skipped) }
         let menu = NSMenu()
         let manage = menu.addItem(withTitle: L("shelf.manage", "管理中转区"), action: #selector(openManagement), keyEquivalent: "")
         manage.target = self
@@ -379,15 +379,15 @@ final class FileShelfPanel: ObservableObject {
                 button.onDropTargetChanged = { [weak self] targeted in
                     self?.updateDropTarget(targeted)
                 }
-                button.onFileDrop = { [weak self] urls, skipped in self?.addDroppedFiles(urls, unreadable: skipped) }
+                button.onFileDrop = { [weak self] urls, skipped in self?.collectFiles(urls, unreadable: skipped) }
                 new.contentView = button
             } else {
                 let hosting = NSHostingView(rootView: FileShelfNotchHandle(
                     expand: { [weak self] in self?.openNotchFromHandle() },
                     onPrivateDrag: { [weak self] in self?.showPrivateDragHint() },
                     onDropTargetChanged: { [weak self] in self?.updateDropTarget($0) },
-                    onFileDrop: { [weak self] urls, unreadable in self?.addDroppedFiles(urls, unreadable: unreadable) }
-                ))
+                    onFileDrop: { [weak self] urls, unreadable in self?.collectFiles(urls, unreadable: unreadable) }
+                ).applyHoverHelpPreference())
                 hosting.sizingOptions = []
                 new.contentView = hosting
             }
@@ -418,7 +418,7 @@ final class FileShelfPanel: ObservableObject {
         }
     }
 
-    private func addDroppedFiles(_ urls: [URL], unreadable: Int = 0) {
+    func collectFiles(_ urls: [URL], unreadable: Int = 0) {
         shownAtEdge = true
         showDropFeedback(L("shelf.notch.adding", "正在加入中转区…"), symbol: "tray.and.arrow.down")
         let revision = dropFeedbackRevision
@@ -436,8 +436,10 @@ final class FileShelfPanel: ObservableObject {
         let frame: CGRect
         switch presentation {
         case .side:
-            guard let handle = sideHandle, let screen = handle.screen else { return }
-            frame = edge.feedbackFrame(size: size, beside: handle.frame, in: screen.visibleFrame)
+            guard let screen = sideHandle?.screen ?? dockedScreen() else { return }
+            let handleFrame = sideHandle?.frame ?? edge.handleFrame(length: sideHandleLength, in: screen.visibleFrame,
+                                                                     verticalPosition: dockVerticalPosition)
+            frame = edge.feedbackFrame(size: size, beside: handleFrame, in: screen.visibleFrame)
         case .notch:
             guard let screen = notchTriggerScreen() else { return }
             frame = screen.shelfNotch.panelFrame(size: size)
@@ -616,6 +618,24 @@ private final class FileShelfGripView: FileShelfNotchClickArea {
     var onDock: (() -> Void)?
     private var drag: (pointer: CGPoint, origin: CGPoint)?
     private var moved = false
+    private var helpObserver: NSObjectProtocol?
+
+    func configureHelp(_ hint: String) {
+        setAccessibilityHelp(hint)
+        toolTip = LeafButtonHelpPreference.isEnabled ? hint : nil
+        if let helpObserver { NotificationCenter.default.removeObserver(helpObserver) }
+        helpObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                              object: UserDefaults.standard, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let next = LeafButtonHelpPreference.isEnabled ? hint : nil
+                if self?.toolTip != next { self?.toolTip = next }
+            }
+        }
+    }
+
+    deinit {
+        if let helpObserver { NotificationCenter.default.removeObserver(helpObserver) }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.white.withAlphaComponent(0.031).setFill()
@@ -864,6 +884,7 @@ private struct FileShelfView: View {
         let entries = visibleEntries.filter { selected.contains($0.id) }
         return HStack(spacing: 8) {
             FileShelfPasteButton()
+            FileShelfRecentDestinationMenu(entries: entries, model: nil, compact: true, showsFolderPicker: true)
             FileShelfArchiveActions(entries: entries)
             FileShelfShareButton(entries: entries.filter { !store.unavailable.contains($0.id) })
             Button { remove(entries) } label: {
@@ -915,6 +936,7 @@ private struct FileShelfView: View {
         }
         .onChange(of: presenter.visiblePresentation) { if $0 != shape { removing = nil } }
         .fileShelfClearConfirmation(isPresented: $confirmsClear)
+        .applyHoverHelpPreference()
     }
 
     private var count: String {
@@ -964,7 +986,7 @@ private struct FileShelfView: View {
                     .accessibilityHidden(true)
             }
             .contextMenu { shelfMenu }
-            .help(L("shelf.dock.hint", "拖动抽屉标题栏，松手后吸附到最近的屏幕侧边。"))
+            .leafHelp(L("shelf.dock.hint", "拖动抽屉标题栏，松手后吸附到最近的屏幕侧边。"))
             Button(action: presenter.openSettings) {
                 Label(L("shelf.settings", "中转区设置…"), systemImage: "gearshape").labelStyle(.iconOnly)
             }
@@ -1189,7 +1211,7 @@ private struct FileShelfView: View {
                 Button(L("shelf.copyHere", "复制到目标")) { transfer(.copy, entries: available) }
                 Button(L("shelf.moveHere", "移动到目标")) { transfer(.move, entries: available) }
             } header: {
-                Text(L("shelf.destination", "目标：%@", destination.lastPathComponent.isEmpty ? destination.path : destination.lastPathComponent))
+                Text(L("shelf.destination", "目标：%@", destination.path))
             }
             .disabled(browser?.canMutateFiles != true || available.isEmpty)
         }
@@ -1211,7 +1233,7 @@ private struct FileShelfView: View {
     private func transfer(_ mode: FSEngine.TransferMode, entries: [FileShelfEntry]) {
         guard let browser, browser.canMutateFiles, let destination else { return }
         presenter.dismissHover()
-        browser.transferShelfEntries(entries, to: destination, mode: mode)
+        if let error = browser.transferShelfEntries(entries, to: destination, mode: mode) { store.message = error }
     }
 }
 
@@ -1256,7 +1278,7 @@ private struct FileShelfNotchHandle: View {
         .buttonStyle(.plain)
         .accessibilityLabel(L("shelf.title", "文件中转区"))
         .accessibilityValue(L("shelf.items", "%d 项", store.entries.count))
-        .help(L("shelf.expand", "展开中转区"))
+        .leafHelp(L("shelf.expand", "展开中转区"))
         .contextMenu {
             Button(L("shelf.manage", "管理中转区")) { FileShelfPanel.shared.openManagement() }
             Button(L("shelf.settings", "中转区设置…")) { FileShelfPanel.shared.openSettings() }

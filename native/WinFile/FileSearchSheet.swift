@@ -80,7 +80,7 @@ struct AdvancedSearchSheet: View {
         (kind == "folders" || ((minimum.isEmpty || bytes(minimum) != nil) && (maximum.isEmpty || bytes(maximum) != nil)))
             && request.isValid && !scopeUnavailable
     }
-    private var results: [FileItem] { FileSystemService.sort(search.report.items, field: sortField, ascending: ascending, foldersFirst: model.foldersFirst) }
+    private var results: [FileItem] { search.sortedItems(by: sortField, ascending: ascending, foldersFirst: model.foldersFirst) }
     private var changed: Bool { search.request != nil && search.request != request }
 
     var body: some View {
@@ -105,7 +105,7 @@ struct AdvancedSearchSheet: View {
                     Toggle(L("search.includeText", "包含正文"), isOn: $includeText)
                         .toggleStyle(.checkbox).accessibilityIdentifier("search.includeText")
                         .fixedSize(horizontal: true, vertical: false)
-                        .help(L("search.textHint", "同时匹配文件名和 2 MB 以内的纯文本正文。"))
+                        .leafHelp(L("search.textHint", "同时匹配文件名和 2 MB 以内的纯文本正文。"))
                     Spacer(minLength: 6)
                     Button { showsAdvanced.toggle() } label: {
                         Label(advancedFilterCount == 0 ? L("search.moreFilters", "更多条件") : L("search.moreFilterCount", "更多条件（%d）", advancedFilterCount),
@@ -137,6 +137,9 @@ struct AdvancedSearchSheet: View {
         .background(InterfaceStyle.canvas)
         .onAppear { queryFocused = true; if search.request == nil && valid { runSearch() } }
         .onChange(of: root) { url in if globallyInvoked { UserDefaults.standard.set(url, forKey: "GlobalSearch.scope") } }
+        .onChange(of: search.isSearching) { running in
+            if !running { selectedIDs.formIntersection(search.report.items.map(\.id)) }
+        }
         .onDisappear { search.close() }
         .onExitCommand { dismiss() }
         .sheet(isPresented: $naming) {
@@ -179,7 +182,7 @@ struct AdvancedSearchSheet: View {
             }
             .menuStyle(.borderlessButton)
             .frame(minWidth: 70, idealWidth: 130, maxWidth: 210, alignment: .leading)
-            .help(root.path).accessibilityIdentifier("search.scope")
+            .leafHelp(root.path).accessibilityIdentifier("search.scope")
         }
     }
 
@@ -189,7 +192,7 @@ struct AdvancedSearchSheet: View {
             TextField((includeText || includeImageText) ? L("search.textPlaceholder", "输入文件名或正文关键词")
                       : L("search.queryShort", "输入文件名或关键词"), text: $query)
                 .font(.system(size: 16)).focused($queryFocused).textFieldStyle(.plain)
-                .onSubmit { if valid && !search.isSearching { runSearch() } }
+                .onSubmit { if valid && (!search.isSearching || changed) { runSearch() } }
                 .accessibilityIdentifier("search.query")
             if !query.isEmpty {
                 Button {
@@ -197,14 +200,16 @@ struct AdvancedSearchSheet: View {
                     queryFocused = true
                 } label: { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                .help(L("search.clearQuery", "清除关键词")).accessibilityLabel(L("search.clearQuery", "清除关键词"))
+                .leafHelp(L("search.clearQuery", "清除关键词")).accessibilityLabel(L("search.clearQuery", "清除关键词"))
             }
             if search.isSearching {
                 ProgressView().controlSize(.small)
                 Button(L("search.stop", "停止搜索")) { search.stop() }
-            } else {
+            }
+            if !search.isSearching || changed {
                 Button { runSearch() } label: { Text(L("search.start", "搜索")) }
-                    .buttonStyle(WorkspacePrimaryButton()).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).controlSize(.large).tint(WorkspaceAppearance.ink)
+                    .keyboardShortcut(.defaultAction)
                     .disabled(!valid).accessibilityIdentifier("search.start")
             }
         }
@@ -347,18 +352,16 @@ struct AdvancedSearchSheet: View {
     private var resultsHeader: some View {
         HStack(spacing: 9) {
             Text(L("search.resultsTitle", "搜索结果")).font(.headline)
-            if !search.isSearching {
-                Text(search.report.items.count.formatted())
-                    .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(WorkspaceAppearance.ink)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(WorkspaceAppearance.ink.opacity(0.09), in: Capsule())
-            }
+            Text(search.report.items.count.formatted())
+                .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(WorkspaceAppearance.ink)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(WorkspaceAppearance.ink.opacity(0.09), in: Capsule())
             Text(search.isSearching ? L("search.scanning", "正在扫描，已检查 %d 项…", search.visited)
                  : L("search.checkedItems", "已检查 %d 项", search.visited))
                 .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             Spacer(minLength: 6)
             if search.canExpand && !changed {
-                Button(L("search.expand", "扩大扫描")) { selectedIDs.removeAll(); shelfFeedback = nil; search.expand() }
+                Button(L("search.expand", "扩大扫描")) { shelfFeedback = nil; search.expand() }
             }
             Menu {
                 Picker(L("search.sort", "排序"), selection: $sortField) {
@@ -376,7 +379,7 @@ struct AdvancedSearchSheet: View {
                       systemImage: ascending ? "arrow.up" : "arrow.down")
             }
             .menuStyle(.borderlessButton).fixedSize()
-            .help(L("search.sort", "排序")).accessibilityIdentifier("search.sort")
+            .leafHelp(L("search.sort", "排序")).accessibilityIdentifier("search.sort")
         }
     }
 
@@ -387,10 +390,10 @@ struct AdvancedSearchSheet: View {
                 HStack(spacing: 8) {
                     WorkspaceFileGlyph(symbol: item.category.symbol, color: Color(nsColor: item.category.tint))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(highlighted(item.name, term: term)).fontWeight(.medium).lineLimit(1).help(item.url.path)
+                        Text(highlighted(item.name, term: term)).fontWeight(.medium).lineLimit(1).leafHelp(item.url.path)
                         if let excerpt = search.report.excerpts[item.id] {
                             Text(highlighted((search.report.imageTextMatches.contains(item.id) ? L("search.ocr.prefix", "图片文字 · ") : "") + excerpt, term: term)).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(1).help(excerpt)
+                                .lineLimit(1).leafHelp(excerpt)
                         }
                     }
                 }.padding(.vertical, 3)
@@ -401,7 +404,7 @@ struct AdvancedSearchSheet: View {
                 let folder = item.url.deletingLastPathComponent()
                 Text(folderLabel(folder))
                     .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.head).help(folder.path)
+                    .lineLimit(1).truncationMode(.head).leafHelp(folder.path)
             }.width(min: 120, ideal: 220)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false))
@@ -494,8 +497,8 @@ struct AdvancedSearchSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             if changed { Text(L("search.changed", "条件已更改，点击搜索以更新结果。")).font(.caption).foregroundStyle(.orange) }
             if let error = search.error { Text(error).font(.caption).foregroundStyle(.orange) }
-            if search.report.cancelled { Text(L("search.stopped", "搜索已停止，显示已找到的结果。")).font(.caption).foregroundStyle(.secondary) }
-            if search.report.limitReached || search.report.visitLimitReached {
+            if !search.isSearching && search.report.cancelled { Text(L("search.stopped", "搜索已停止，显示已找到的结果。")).font(.caption).foregroundStyle(.secondary) }
+            if !search.isSearching && (search.report.limitReached || search.report.visitLimitReached) {
                 Text(L("search.limited", "已达到本轮扫描上限，结果不完整。可扩大扫描，或缩小范围、增加条件。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -512,7 +515,7 @@ struct AdvancedSearchSheet: View {
                         Button { locate(item) } label: {
                             Label(L("action.openContainingFolder", "打开所在文件夹"), systemImage: "folder")
                         }
-                        .help(L("search.locate", "在新页签中打开所在文件夹"))
+                        .leafHelp(L("search.locate", "在新页签中打开所在文件夹"))
                     }
                     Button { addToShelf(selectedIDs) } label: {
                         Label(L("shelf.add", "加入文件中转区"), systemImage: "tray.and.arrow.down")

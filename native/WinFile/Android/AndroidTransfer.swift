@@ -4,6 +4,7 @@ import Foundation
 /// 传输方向
 enum AndroidTransferDirection {
     case upload  // 本机 → 设备
+    case copy, move  // 设备内操作
     case open  // 下载本机副本后打开或预览
     case stream  // 内存中准备视频播放
     case download  // 设备 → 本机
@@ -11,6 +12,8 @@ enum AndroidTransferDirection {
     var title: String {
         switch self {
         case .upload: return L("android.transfer.uploading", "正在上传到设备")
+        case .copy: return L("android.clipboard.copying", "正在设备上复制")
+        case .move: return L("android.clipboard.moving", "正在设备上移动")
         case .open: return L("android.open.downloading", "正在下载以打开…")
         case .stream: return L("android.stream.preparing", "正在准备 MTP 流式播放…")
         case .download: return L("android.transfer.downloading", "正在下载到本机")

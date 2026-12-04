@@ -5,13 +5,15 @@ struct FolderDisplay: Codable, Equatable {
     var sort: String
     var ascending: Bool
     var foldersFirst: Bool
+    var density: GridDensity?
 
     static var defaults: FolderDisplay {
         let store = UserDefaults.standard
         return FolderDisplay(layout: store.string(forKey: "ViewLayout") ?? ViewLayout.details.rawValue,
                              sort: store.string(forKey: "SortField") ?? SortField.name.rawValue,
                              ascending: store.object(forKey: "SortAscending") as? Bool ?? true,
-                             foldersFirst: store.object(forKey: "SortFoldersFirst") as? Bool ?? true)
+                             foldersFirst: store.object(forKey: "SortFoldersFirst") as? Bool ?? true,
+                             density: .preferred)
     }
 }
 
@@ -23,6 +25,7 @@ struct SavedBrowserTab: Codable {
     var sort: String
     var ascending: Bool
     var foldersFirst: Bool?
+    var density: GridDensity?
     var layout: String
     var query: String
     var hidden: Bool?
@@ -37,7 +40,8 @@ struct SavedBrowserTab: Codable {
         sort = model.sortField.rawValue
         ascending = model.sortAscendingFlag
         foldersFirst = model.foldersFirst
-        layout = model.layout.rawValue
+        density = model.gridDensity
+        layout = model.layoutRaw
         query = model.isSearching ? model.searchQuery : ""
         hidden = model.showHidden
         wechat = model.isWeChatCleanupView ? model.weChatCleanup.filterState : nil
@@ -59,7 +63,8 @@ struct SavedBrowserTab: Codable {
     @MainActor func apply(to model: BrowserModel) {
         model.showHidden = hidden ?? model.showHidden
         model.restoreTabDisplay(underlyingDisplay ?? FolderDisplay(layout: layout, sort: sort, ascending: ascending,
-                                                                   foldersFirst: foldersFirst ?? model.foldersFirst))
+                                                                   foldersFirst: foldersFirst ?? model.foldersFirst,
+                                                                   density: density))
         if destination == .weChatCleanup {
             model.softwareCleanup.restoreSoftwareSelection(software ?? "wechat")
             model.weChatCleanup.restoreFilters(wechat)

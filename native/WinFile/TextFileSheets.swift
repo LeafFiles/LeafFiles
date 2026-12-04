@@ -45,7 +45,7 @@ struct NewTextFileSheet: View {
             }
             TextField(L("processing.filename", "输出文件名"), text: $filename)
             Text(directory.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                .help(directory.path)
+                .leafHelp(directory.path)
             TextEditor(text: $contents).font(.system(.body, design: .monospaced))
                 .frame(height: 175).border(.quaternary)
                 .accessibilityLabel(L("processing.text.content", "文本内容"))
@@ -120,7 +120,7 @@ struct TextFileEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(url.lastPathComponent).font(.headline).lineLimit(1).help(url.path)
+                Text(url.lastPathComponent).font(.headline).lineLimit(1).leafHelp(url.path)
                 Spacer()
                 if let document { Text(document.encodingName).font(.caption).foregroundStyle(.secondary) }
             }

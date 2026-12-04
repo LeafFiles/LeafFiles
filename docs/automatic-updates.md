@@ -15,7 +15,7 @@
 
 使用 [Sparkle 2.10.0](https://sparkle-project.org/documentation/)，最低 macOS 13，支持 Apple Silicon 与 Intel。
 
-更新源：`https://github.com/fakerUZI/macos_winfile/releases/latest/download/appcast.xml`。源中的安装包 URL 固定到对应的 `v版本号` Release，不随 `latest` 改变。应用使用固定 Ed25519 公钥验证更新源与安装包，安装包在解压前验证；签名源校验失败不回退到无签名模式。关闭系统信息上报和静默自动安装。
+更新源：`https://github.com/LeafFiles/LeafFiles/releases/latest/download/appcast.xml`。源中的安装包 URL 固定到对应的 `v版本号` Release，不随 `latest` 改变。应用使用固定 Ed25519 公钥验证更新源与安装包，安装包在解压前验证；签名源校验失败不回退到无签名模式。关闭系统信息上报和静默自动安装。
 
 应用的 ad-hoc / Developer ID 代码签名和更新包的 Ed25519 签名用途不同；更新签名不能替代 Apple 公证。当前仍未完成 Developer ID 公证，首次安装请遵循 README 的说明。
 

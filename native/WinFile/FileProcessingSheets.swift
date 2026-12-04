@@ -68,7 +68,7 @@ struct FileProcessingSheet: View {
                         ForEach(sources.indices, id: \.self) { index in
                             HStack {
                                 Text("\(index + 1). \(sources[index].lastPathComponent)")
-                                    .lineLimit(1).truncationMode(.middle).help(sources[index].path)
+                                    .lineLimit(1).truncationMode(.middle).leafHelp(sources[index].path)
                                 Spacer()
                                 Button { sources.swapAt(index, index - 1) } label: { Image(systemName: "arrow.up") }
                                     .disabled(index == 0).accessibilityLabel(L("processing.moveUp", "上移"))
@@ -80,7 +80,7 @@ struct FileProcessingSheet: View {
                 }.frame(height: 115)
             } else {
                 LabeledContent(L("processing.source", "源文件")) {
-                    Text(sources[0].lastPathComponent).lineLimit(1).help(sources[0].path)
+                    Text(sources[0].lastPathComponent).lineLimit(1).leafHelp(sources[0].path)
                 }
             }
             if request.isImage {
@@ -112,7 +112,7 @@ struct FileProcessingSheet: View {
             }
             Text(output?.path ?? L("processing.filename.invalid", "请输入有效的输出文件名。"))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                .help(output?.path ?? "")
+                .leafHelp(output?.path ?? "")
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 Spacer()

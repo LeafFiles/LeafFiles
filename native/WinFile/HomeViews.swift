@@ -16,7 +16,7 @@ struct HomeView: View {
         self.model = tabModel ?? manager.activeModel
     }
 
-    private let tileColumns = [GridItem(.adaptive(minimum: 155), spacing: 10)]
+    private let tileColumns = [GridItem(.adaptive(minimum: 146), spacing: 10)]
 
     /// 主页/此电脑需要各自的背景菜单（与文件夹视图一致的入口）
     @State private var pageMarker: NSView?
@@ -59,14 +59,24 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                quickAccessSection
-                if !model.pinnedFolders.isEmpty {
-                    favoritesSection.padding(.horizontal, 20)
+            VStack(alignment: .leading, spacing: 24) {
+                HStack {
+                    pageTitle(L("view.home", "主页"))
+                    Spacer(minLength: 8)
+                    Button {
+                        manager.openWeChatFiles(from: model)
+                    } label: {
+                        Label(L("home.wechatFiles", "微信文件"), systemImage: "bubble.left.and.bubble.right")
+                    }
+                    .controlSize(.regular)
+                    .leafHelp(L("home.wechatFiles", "微信文件"))
+                    .accessibilityIdentifier("home.wechatFiles")
                 }
-                recentSection.padding(.horizontal, 20)
+                quickAccessSection
+                if !model.pinnedFolders.isEmpty { favoritesSection }
+                recentSection
             }
-            .padding(.bottom, 20)
+            .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(InterfaceStyle.canvas)
@@ -76,18 +86,8 @@ struct HomeView: View {
     // MARK: 快速访问
 
     private var quickAccessSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                WorkspaceHeading(title: L("home.quickAccess", "快速访问"), symbol: "square.grid.2x2")
-                Spacer(minLength: 8)
-                Button {
-                    manager.openWeChatFiles(from: model)
-                } label: {
-                    Label(L("home.wechatFiles", "微信文件"), systemImage: "bubble.left.and.bubble.right")
-                }
-                .help(L("home.wechatFiles", "微信文件"))
-                .accessibilityIdentifier("home.wechatFiles")
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle(L("home.quickAccess", "快速访问"))
             LazyVGrid(columns: tileColumns, spacing: 10) {
                 ForEach(model.quickAccess) { place in
                     FolderTile(place: place, pinned: model.isPinned(place.url), open: {
@@ -97,17 +97,13 @@ struct HomeView: View {
                 }
             }
         }
-        .padding(20)
-        .background(LinearGradient(colors: [WorkspaceAppearance.ink.opacity(0.085), WorkspaceAppearance.ink.opacity(0.02)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing))
-        .overlay(alignment: .bottom) { Divider() }
     }
 
     // MARK: 收藏夹
 
     private var favoritesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L("home.favorites", "收藏夹")).font(.headline).accessibilityAddTraits(.isHeader)
+            sectionTitle(L("home.favorites", "收藏夹"))
             VStack(spacing: 0) {
                 ForEach(Array(model.pinnedFolders.enumerated()), id: \.element.path) { index, url in
                     HStack(spacing: 10) {
@@ -116,13 +112,13 @@ struct HomeView: View {
                             model.selectFolder(url)
                         } label: {
                             locationRow(url: url, symbol: "folder.fill")
-                        }.buttonStyle(.plain).help(url.path)
+                        }.buttonStyle(.plain).leafHelp(url.path)
                         Button { model.togglePin(url) } label: {
                             Image(systemName: "pin.slash")
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel(L("home.unpin", "取消固定"))
-                        .help(L("home.unpin", "取消固定"))
+                        .leafHelp(L("home.unpin", "取消固定"))
                     }
                     .padding(.horizontal, 12)
                     if index < model.pinnedFolders.count - 1 {
@@ -139,12 +135,12 @@ struct HomeView: View {
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(L("home.recent", "最近使用")).font(.headline).accessibilityAddTraits(.isHeader)
+                sectionTitle(L("home.recent", "最近使用"))
                 Spacer()
                 if !model.recentEntries.isEmpty {
                     Button(L("home.clearHistory", "清除打开记录")) { model.clearRecentHistory() }
                         .buttonStyle(.borderless)
-                        .font(.caption)
+                        .font(.callout)
                 }
             }
 
@@ -155,8 +151,8 @@ struct HomeView: View {
                 }
                 .padding(.vertical, 12)
             } else if model.recentEntries.isEmpty {
-                Text(L("home.recent.empty", "最近没有修改或打开过文件。"))
-                    .foregroundStyle(.secondary)
+                Label(L("home.recent.empty", "最近没有修改或打开过文件。"), systemImage: "clock")
+                    .font(.callout).foregroundStyle(.secondary)
                     .padding(.vertical, 12)
             } else {
                 let shown = model.showAllRecent ? model.recentEntries : Array(model.recentEntries.prefix(12))
@@ -164,12 +160,11 @@ struct HomeView: View {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
                         RecentRow(entry: entry, model: model)
                         if index < shown.count - 1 {
-                            Divider().padding(.leading, 44)
+                            Divider().padding(.leading, 50)
                         }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .modifier(InsetSurface(radius: 10))
+                .overlay(alignment: .top) { Divider() }
 
                 if model.recentEntries.count > 12 {
                     Button(model.showAllRecent
@@ -184,6 +179,14 @@ struct HomeView: View {
         }
     }
 
+}
+
+private func pageTitle(_ title: String) -> some View {
+    Text(title).font(.largeTitle.weight(.bold)).accessibilityAddTraits(.isHeader)
+}
+
+private func sectionTitle(_ title: String) -> some View {
+    Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
 }
 
 private func locationRow(url: URL, symbol: String) -> some View {
@@ -209,28 +212,17 @@ private struct FolderTile: View {
 
     @State private var hovering = false
 
-    /// Reuse the sidebar palette; symbol names stay stable across languages.
-    private var iconColor: Color {
-        switch place.symbol {
-        case "photo": return Color(nsColor: FileCategory.image.tint)
-        case "film": return Color(nsColor: FileCategory.video.tint)
-        case "music.note": return Color(nsColor: FileCategory.audio.tint)
-        case "square.grid.2x2": return Color(nsColor: FileCategory.app.tint)
-        case "doc": return Color(nsColor: FileCategory.document.tint)
-        default: return WorkspaceAppearance.ink
-        }
-    }
+    @State private var icon: NSImage?
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                Image(systemName: place.symbol)
-                    .font(.system(size: 18, weight: .medium)).foregroundStyle(iconColor)
-                    .frame(width: 35, height: 35)
-                    .background(iconColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 9))
+                Image(nsImage: icon ?? FileIconService.folderPlaceholder)
+                    .resizable().interpolation(.high).scaledToFit()
+                    .frame(width: 38, height: 38)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(place.name).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(place.name).font(.body.weight(.medium)).lineLimit(1)
                     Text(FileSystemService.abbreviate(place.url)).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
@@ -240,13 +232,15 @@ private struct FolderTile: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 59, alignment: .leading)
-            .background(hovering ? iconColor.opacity(0.08) : InterfaceStyle.canvas, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(hovering ? iconColor.opacity(0.52) : InterfaceStyle.border.opacity(0.55))
-                .allowsHitTesting(false))
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).onHover { hovering = $0 }.help(place.url.path)
+        .buttonStyle(LocationCardStyle(hovering: hovering)).onHover { hovering = $0 }.leafHelp(place.url.path)
+        .task(id: place.url) {
+            let loaded = await FileIconService.shared.thumbnail(for: place.url, size: 38).image
+            if !Task.isCancelled { icon = loaded }
+        }
         .contextMenu {
             Button(L("action.open", "打开"), action: open)
             Button(pinned ? L("home.unpin", "从主页取消固定") : L("home.pin", "固定到主页收藏夹"), action: togglePin)
@@ -260,6 +254,29 @@ private struct FolderTile: View {
                 pasteboard.setString(place.url.path, forType: .string)
             }
         }
+    }
+}
+
+private struct LocationCardStyle: ButtonStyle {
+    let hovering: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let pressed = configuration.isPressed
+        let tint = WorkspaceAppearance.ink
+        configuration.label
+            .background {
+                shape.fill(Color.primary.opacity(0.035))
+                shape.fill(tint.opacity(pressed ? 0.15 : (hovering ? 0.07 : 0)))
+            }
+            .overlay {
+                shape.strokeBorder(hovering || pressed ? tint.opacity(0.55) : InterfaceStyle.border.opacity(contrast == .increased ? 1 : 0.55))
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(pressed && !reduceMotion ? 0.985 : 1)
+            .animation(pressed || reduceMotion ? nil : .interactiveSpring(response: 0.28, dampingFraction: 1), value: pressed)
     }
 }
 
@@ -278,7 +295,7 @@ private struct RecentRow: View {
                     Text(entry.item.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                     if entry.openedRecently {
                         Image(systemName: "clock.arrow.circlepath").font(.caption2).foregroundStyle(WorkspaceAppearance.ink)
-                            .accessibilityLabel(L("recent.openedBadge", "已打开")).help(L("recent.openedBadge", "已打开"))
+                            .accessibilityLabel(L("recent.openedBadge", "已打开")).leafHelp(L("recent.openedBadge", "已打开"))
                     }
                 }
                 Text(FileSystemService.abbreviate(entry.item.url.deletingLastPathComponent()))
@@ -291,7 +308,7 @@ private struct RecentRow: View {
             }
             .lineLimit(1).layoutPriority(1)
         }
-        .padding(.vertical, 6).padding(.horizontal, 12)
+        .padding(.vertical, 8).padding(.horizontal, 10)
         .background(hovering ? WorkspaceAppearance.ink.opacity(0.065) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -330,7 +347,7 @@ struct ThisPCView: View {
         self.model = tabModel ?? manager.activeModel
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 260, maximum: 380), spacing: 14)]
+    private let columns = [GridItem(.adaptive(minimum: 220), spacing: 10)]
     @State private var pageMarker: NSView?
 
     private func pageBackgroundMenu() -> NSMenu {
@@ -359,50 +376,53 @@ struct ThisPCView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 12) {
-                    WorkspaceHeading(title: L("thispc.drives", "设备和驱动器"), symbol: "externaldrive")
+                    pageTitle(L("view.thisPC", "此电脑"))
                     Spacer(minLength: 0)
                     Button { model.loadThisPC() } label: {
                         Image(systemName: "arrow.clockwise")
-                    }.help(L("thispc.refresh", "刷新磁盘信息"))
+                    }.leafHelp(L("thispc.refresh", "刷新磁盘信息"))
                         .accessibilityLabel(L("thispc.refresh", "刷新磁盘信息")).disabled(model.isLoadingDrives)
                 }
-                if model.isLoadingDrives {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(L("thispc.loading", "正在读取…")).foregroundStyle(.secondary)
-                    }.padding(.vertical, 12)
-                } else {
-                    if let startup = model.drives.first(where: \.isRoot) {
-                        DriveCard(drive: startup, model: model)
-                    }
-                    let volumes = model.drives.filter { !$0.isRoot }
-                    if !volumes.isEmpty {
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(volumes) { drive in DriveCard(drive: drive, model: model) }
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionTitle(L("thispc.drives", "设备和驱动器"))
+                    if model.isLoadingDrives {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(L("thispc.loading", "正在读取…")).foregroundStyle(.secondary)
+                        }.padding(.vertical, 12)
+                    } else {
+                        if let startup = model.drives.first(where: \.isRoot) {
+                            DriveCard(drive: startup, model: model)
                         }
-                    } else if model.drives.isEmpty {
-                        Text(L("thispc.drives.subtitle", "%d 个驱动器", 0)).foregroundStyle(.secondary)
+                        let volumes = model.drives.filter { !$0.isRoot }
+                        if !volumes.isEmpty {
+                            LazyVGrid(columns: columns, spacing: 10) {
+                                ForEach(volumes) { drive in DriveCard(drive: drive, model: model) }
+                            }
+                        } else if model.drives.isEmpty {
+                            Text(L("thispc.drives.subtitle", "%d 个驱动器", 0)).foregroundStyle(.secondary)
+                        }
                     }
                 }
 
                 if !engine.authorizedRoots.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(L("thispc.authorized", "已授权文件夹")).font(.headline).accessibilityAddTraits(.isHeader)
+                        sectionTitle(L("thispc.authorized", "已授权文件夹"))
                         VStack(spacing: 0) {
                             ForEach(Array(engine.authorizedRoots.enumerated()), id: \.element.path) { index, url in
                                 Button { model.selectFolder(url) } label: {
                                     locationRow(url: url, symbol: "lock.open").padding(.horizontal, 12)
-                                }.buttonStyle(.plain).help(url.path)
+                                }.buttonStyle(.plain).leafHelp(url.path)
                                 if index < engine.authorizedRoots.count - 1 { Divider().padding(.leading, 50) }
                             }
                         }
                         .modifier(InsetSurface(radius: 10))
-                    }.padding(.top, 4)
+                    }
                 }
             }
-            .padding(20)
+            .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(InterfaceStyle.canvas)
@@ -422,14 +442,6 @@ private struct DriveCard: View {
         drive.usedFraction >= 0.75 ? Color(nsColor: drive.barColor) : WorkspaceAppearance.ink
     }
 
-    private var title: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(drive.kindDescription).font(.caption).foregroundStyle(.secondary)
-            Text(drive.name).font(drive.isRoot ? .title2.weight(.semibold) : .headline)
-                .lineLimit(1).truncationMode(.middle)
-        }
-    }
-
     private var capacityLabel: some View {
         HStack(spacing: 6) {
             Text(L("drive.free", "%@ 可用", drive.freeText)).fontWeight(.medium)
@@ -440,53 +452,40 @@ private struct DriveCard: View {
 
     var body: some View {
         Button { model.selectFolder(drive.url) } label: {
-            Group {
-                if drive.isRoot && drive.showsCapacityBar {
-                    HStack(spacing: 16) {
-                        ZStack {
-                            Circle().stroke(WorkspaceAppearance.ink.opacity(0.13), lineWidth: 5)
-                            Circle().trim(from: 0, to: drive.usedFraction)
-                                .stroke(capacityTint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                            Image(systemName: drive.symbol).font(.system(size: 25)).foregroundStyle(WorkspaceAppearance.ink)
-                        }
-                        .frame(width: 60, height: 60).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 6) { title; capacityLabel }
-                        Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: drive.symbol).font(drive.isRoot ? .largeTitle : .title)
+                        .symbolRenderingMode(.hierarchical).foregroundStyle(WorkspaceAppearance.ink)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(drive.name).font(drive.isRoot ? .title2.weight(.semibold) : .headline)
+                            .lineLimit(1).truncationMode(.middle)
+                        Text(drive.kindDescription).font(.caption).foregroundStyle(.secondary)
                     }
-                    .padding(18)
+                    Spacer(minLength: 0)
+                    if drive.isEjectable {
+                        Image(systemName: "eject").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if drive.showsCapacityBar {
+                    GeometryReader { geometry in
+                        Capsule().fill(WorkspaceAppearance.ink.opacity(0.13)).overlay(alignment: .leading) {
+                            Capsule().fill(capacityTint).frame(width: geometry.size.width * drive.usedFraction)
+                        }
+                    }.frame(height: 5).accessibilityHidden(true)
+                    capacityLabel
                 } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 10) {
-                            WorkspaceFileGlyph(symbol: drive.symbol, color: WorkspaceAppearance.ink)
-                            title
-                            Spacer(minLength: 0)
-                            if drive.isEjectable { Image(systemName: "eject").font(.caption).foregroundStyle(.secondary) }
-                        }
-                        if drive.showsCapacityBar {
-                            GeometryReader { geometry in
-                                Capsule().fill(WorkspaceAppearance.ink.opacity(0.13)).overlay(alignment: .leading) {
-                                    Capsule().fill(capacityTint).frame(width: geometry.size.width * drive.usedFraction)
-                                }
-                            }.frame(height: 5).accessibilityHidden(true)
-                            capacityLabel
-                        } else {
-                            Text(drive.isDiskImage && drive.capacityAvailable
-                                 ? L("drive.imageHint", "只读映像 · 大小 %@", drive.totalText)
-                                 : L("drive.capacityUnavailable", "容量信息不可用"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.padding(14)
+                    Text(drive.isDiskImage && drive.capacityAvailable
+                         ? L("drive.imageHint", "只读映像 · 大小 %@", drive.totalText)
+                         : L("drive.capacityUnavailable", "容量信息不可用"))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: drive.isRoot ? [WorkspaceAppearance.ink.opacity(hovering ? 0.16 : 0.1), WorkspaceAppearance.ink.opacity(0.035)] :
-                [InterfaceStyle.surface, InterfaceStyle.surface], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hovering ? WorkspaceAppearance.ink.opacity(0.55) : InterfaceStyle.border.opacity(0.55))
-                .allowsHitTesting(false))
+            .padding(drive.isRoot ? 16 : 12)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).onHover { hovering = $0 }.help(drive.url.path)
+        .buttonStyle(LocationCardStyle(hovering: hovering)).onHover { hovering = $0 }.leafHelp(drive.url.path)
         .contextMenu {
             Button(L("action.open", "打开")) { model.selectFolder(drive.url) }
             Button(L("drive.info", "获取信息")) { showInfo = true }

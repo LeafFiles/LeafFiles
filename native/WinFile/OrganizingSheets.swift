@@ -49,7 +49,7 @@ struct BatchRenameSheet: View {
             Text(L("rename.ruleOrder", "依次应用替换、编号、前后缀，扩展名保持原样。"))
                 .font(.caption).foregroundStyle(.secondary)
             Table(plan?.entries ?? []) {
-                TableColumn(L("rename.original", "原名称")) { Text($0.source.lastPathComponent).lineLimit(1).help($0.source.path) }
+                TableColumn(L("rename.original", "原名称")) { Text($0.source.lastPathComponent).lineLimit(1).leafHelp($0.source.path) }
                 TableColumn(L("rename.proposed", "新名称")) { Text($0.target.lastPathComponent).lineLimit(1) }
                 TableColumn(L("rename.check", "检查")) { Text($0.issue ?? ($0.changes ? "✓" : L("rename.unchanged", "无变化"))).foregroundStyle($0.issue == nil ? Color.secondary : Color.red) }
             }.frame(minHeight: 230)

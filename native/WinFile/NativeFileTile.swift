@@ -12,7 +12,10 @@ struct NativeFileTile: NSViewRepresentable {
     var folderCovers = false
     func makeNSView(context: Context) -> NativeFileTileView { NativeFileTileView(frame: .zero, style: style) }
     func updateNSView(_ view: NativeFileTileView, context: Context) {
-        view.configure(item: item, selected: selected, badge: badge, isCut: isCut, folderCovers: folderCovers)
+        view.configure(item: item, selected: selected, badge: badge, isCut: isCut, folderCovers: folderCovers,
+                       emphasized: context.environment.controlActiveState != .inactive,
+                       increasedContrast: context.environment.colorSchemeContrast == .increased,
+                       showsHoverHelp: context.environment.leafHoverHelpEnabled)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeFileTileView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? style.columnPitch - 10, height: style.pitch - 10)
@@ -44,6 +47,8 @@ final class NativeFileTileView: NSView {
     private let detail = NSTextField(labelWithString: "")
     private var item: FileItem?
     private var selected = false
+    private var emphasized = true
+    private var increasedContrast = false
     private var hovering = false
     private var isCut = false
     private var usesFolderCover = false
@@ -52,6 +57,7 @@ final class NativeFileTileView: NSView {
     private var hiddenDragSourceID: String?
     private var imageTask: Task<Void, Never>?
 
+    private var glyphSide: CGFloat { ((style.isCard ? 54 : 44) * style.density.scale).rounded() }
     override var isFlipped: Bool { true }
     // Gestures, context menus and drags belong to the surrounding SwiftUI tile.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -60,27 +66,28 @@ final class NativeFileTileView: NSView {
         self.style = style
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = style == .cards ? 9 : 6
-        layer?.cornerCurve = style == .cards ? .continuous : .circular
-        previewSurface.isHidden = style == .icons
+        layer?.cornerRadius = style.isCard ? 11 : 8
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        previewSurface.isHidden = !style.isCard
         previewSurface.wantsLayer = true
-        previewSurface.layer?.cornerRadius = 6
         icon.imageScaling = .scaleProportionallyUpOrDown
         badge.imageScaling = .scaleProportionallyUpOrDown
         badge.wantsLayer = true
         badge.layer?.cornerRadius = 9
         badge.layer?.borderWidth = 0.75
-        name.font = style == .cards ? .systemFont(ofSize: 12, weight: .medium) : .systemFont(ofSize: 11)
+        let scale = style.density.scale
+        name.font = .systemFont(ofSize: max(10, (12 * scale).rounded()), weight: style.isCard ? .semibold : .regular)
         name.maximumNumberOfLines = 2
         name.cell?.wraps = true
         name.cell?.usesSingleLineMode = false
-        name.lineBreakMode = style == .cards ? .byWordWrapping : .byTruncatingMiddle
-        name.cell?.truncatesLastVisibleLine = style == .cards
-        detail.font = .systemFont(ofSize: 10)
+        name.lineBreakMode = style.isCard ? .byWordWrapping : .byTruncatingMiddle
+        name.cell?.truncatesLastVisibleLine = style.isCard
+        detail.font = .systemFont(ofSize: max(10, (NSFont.smallSystemFontSize * scale).rounded()))
         detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
         for label in [name, detail] {
-            label.alignment = style == .cards ? .natural : .center
+            label.alignment = style.isCard ? .natural : .center
             label.isSelectable = false
         }
         for child in [previewSurface, icon, badge, name, detail] { addSubview(child) }
@@ -89,8 +96,9 @@ final class NativeFileTileView: NSView {
     deinit { imageTask?.cancel() }
     func cancelImage() { imageTask?.cancel(); imageTask = nil }
 
-    func configure(item: FileItem, selected: Bool, badge: NSImage?, isCut: Bool = false, folderCovers: Bool = false) {
-        let cover = folderCovers && style == .cards && item.isDirectory && !item.isBundle && !item.isSymlink
+    func configure(item: FileItem, selected: Bool, badge: NSImage?, isCut: Bool = false, folderCovers: Bool = false,
+                   emphasized: Bool = true, increasedContrast: Bool = false, showsHoverHelp: Bool = true) {
+        let cover = folderCovers && style.isCard && item.isDirectory && !item.isBundle && !item.isSymlink
         let changed = self.item != item || usesFolderCover != cover
         usesFolderCover = cover
         if self.item?.id != item.id {
@@ -100,9 +108,13 @@ final class NativeFileTileView: NSView {
         if self.isCut != isCut { needsLayout = true }
         self.item = item
         self.selected = selected
+        self.emphasized = emphasized
+        self.increasedContrast = increasedContrast
         self.isCut = isCut
         hasBadge = badge != nil
         name.stringValue = item.name
+        let hoverText = showsHoverHelp ? item.name : nil
+        if toolTip != hoverText { toolTip = hoverText }
         detail.stringValue = item.isContainer ? item.typeDescription : item.sizeText
         self.badge.image = isCut ? Self.cutSymbol : badge
         self.badge.contentTintColor = isCut ? .labelColor : nil
@@ -112,7 +124,6 @@ final class NativeFileTileView: NSView {
         hovering = false
         hasThumbnail = false
         needsLayout = true
-        toolTip = item.name
         updateColors()
         cancelImage()
         if item.isContainer {
@@ -123,7 +134,8 @@ final class NativeFileTileView: NSView {
             icon.contentTintColor = .secondaryLabelColor
         }
         guard !AndroidURL.isAndroid(item.url) else { return }
-        let previewSize: CGFloat = style == .cards ? 128 : 44
+        let glyphSize = glyphSide
+        let previewSize = style.isCard ? (128 * style.density.scale).rounded() : glyphSize
         imageTask = Task { @MainActor [weak self] in
             let version = "\(item.modified?.timeIntervalSince1970 ?? 0)|\(item.size ?? 0)"
             var image: NSImage?
@@ -135,7 +147,7 @@ final class NativeFileTileView: NSView {
             guard !Task.isCancelled else { return }
             let isThumbnail = image != nil
             if image == nil {
-                image = await FileIconService.shared.thumbnail(for: item.url, size: 44, version: version).image
+                image = await FileIconService.shared.thumbnail(for: item.url, size: glyphSize, version: version).image
             }
             guard !Task.isCancelled, let self, self.item == item else { return }
             if let image {
@@ -166,20 +178,31 @@ final class NativeFileTileView: NSView {
 
     override func layout() {
         super.layout()
-        if style == .icons {
-            icon.frame = NSRect(x: (bounds.width - 44) / 2, y: 6, width: 44, height: 44)
+        let scale = style.density.scale
+        let labelHeight = max(28, (32 * scale).rounded())
+        let detailHeight = max(13, (15 * scale).rounded())
+        let bottomInset = ((style.isCard ? 8 : 4) * scale).rounded()
+        let detailTop = bounds.height - bottomInset - detailHeight
+        let nameTop = detailTop - (2 * scale).rounded() - labelHeight
+        let textInset: CGFloat = style.isCard ? (10 * scale).rounded() : 6
+        let textWidth = max(0, bounds.width - 2 * textInset)
+        name.frame = NSRect(x: textInset, y: nameTop, width: textWidth, height: labelHeight)
+        detail.frame = NSRect(x: textInset, y: detailTop, width: textWidth, height: detailHeight)
+        if !style.isCard {
+            let side = glyphSide
+            let iconTop = min((6 * scale).rounded(), nameTop - side - 2)
+            icon.frame = NSRect(x: (bounds.width - side) / 2, y: iconTop, width: side, height: side)
             let badgeSize: CGFloat = isCut ? 16 : 18
             badge.frame = NSRect(x: icon.frame.maxX - badgeSize + 3, y: icon.frame.maxY - badgeSize + 3,
                                  width: badgeSize, height: badgeSize)
-            name.frame = NSRect(x: 8, y: 54, width: max(0, bounds.width - 16), height: FileItem.tileNameAreaHeight)
-            detail.frame = NSRect(x: 8, y: 88, width: max(0, bounds.width - 16), height: 12)
             return
         }
-        let surface = NSRect(x: 5, y: 5, width: max(0, bounds.width - 10), height: max(0, bounds.height - 57))
+        let surface = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, nameTop - 7 * scale))
         previewSurface.frame = surface
-        var size = NSSize(width: 48, height: 48)
+        let displayArea = surface.insetBy(dx: 6 * scale, dy: 6 * scale)
+        var size = NSSize(width: glyphSide, height: glyphSide)
         if hasThumbnail, let image = icon.image, image.size.width > 0, image.size.height > 0 {
-            let scale = min((surface.width - 2) / image.size.width, (surface.height - 2) / image.size.height)
+            let scale = min(displayArea.width / image.size.width, displayArea.height / image.size.height)
             size = NSSize(width: image.size.width * max(0, scale), height: image.size.height * max(0, scale))
         }
         icon.frame = NSRect(x: surface.midX - size.width / 2, y: surface.midY - size.height / 2,
@@ -187,8 +210,6 @@ final class NativeFileTileView: NSView {
         let badgeSize: CGFloat = isCut ? 16 : 18
         badge.frame = NSRect(x: min(surface.maxX - badgeSize, icon.frame.maxX - badgeSize + 3), y: min(surface.maxY - badgeSize, icon.frame.maxY - badgeSize + 3),
                              width: badgeSize, height: badgeSize)
-        name.frame = NSRect(x: 9, y: surface.maxY + 5, width: max(0, bounds.width - 18), height: FileItem.tileNameAreaHeight)
-        detail.frame = NSRect(x: 9, y: bounds.height - 17, width: max(0, bounds.width - 18), height: 13)
     }
     // The grid owns hover tracking: recycled/moving tiles do not reliably receive
     // matching mouseExited events when the pointer stays still during scrolling.
@@ -208,17 +229,18 @@ final class NativeFileTileView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if style == .cards {
-                layer?.backgroundColor = (selected ? NSColor.controlAccentColor.withAlphaComponent(0.12)
-                    : NSColor.controlBackgroundColor).cgColor
-                layer?.borderWidth = selected ? 1.5 : 0.75
-                layer?.borderColor = (selected ? NSColor.controlAccentColor : NSColor.separatorColor.withAlphaComponent(hovering ? 0.6 : 0.24)).cgColor
-                previewSurface.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.07 : 0.04).cgColor
+            let selection = emphasized ? NSColor.controlAccentColor : .secondaryLabelColor
+            if style.isCard {
+                layer?.backgroundColor = (selected ? selection.withAlphaComponent(0.12) : .controlBackgroundColor).cgColor
+                layer?.borderWidth = selected ? (increasedContrast ? 2 : 1.5) : 1
+                let edge = increasedContrast || hovering ? NSColor.secondaryLabelColor : .separatorColor
+                layer?.borderColor = (selected ? selection : edge).cgColor
+                previewSurface.layer?.backgroundColor = (selected ? NSColor.clear : .windowBackgroundColor).cgColor
             } else {
-                layer?.backgroundColor = (selected ? NSColor.controlAccentColor.withAlphaComponent(0.18)
-                    : hovering ? NSColor.separatorColor.withAlphaComponent(0.12) : .clear).cgColor
-                layer?.borderWidth = selected ? 1 : 0
-                layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.5).cgColor
+                layer?.backgroundColor = (selected ? selection.withAlphaComponent(0.18)
+                    : hovering ? NSColor.labelColor.withAlphaComponent(0.07) : .clear).cgColor
+                layer?.borderWidth = selected ? (increasedContrast ? 2 : 1) : (hovering && increasedContrast ? 1 : 0)
+                layer?.borderColor = (selected ? selection.withAlphaComponent(increasedContrast ? 1 : 0.5) : .secondaryLabelColor).cgColor
             }
             badge.layer?.backgroundColor = isCut ? NSColor.clear.cgColor : NSColor.controlBackgroundColor.cgColor
             badge.layer?.borderColor = isCut ? NSColor.clear.cgColor : NSColor.controlBackgroundColor.cgColor

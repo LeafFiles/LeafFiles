@@ -111,7 +111,7 @@ struct FileTableView: View {
     @ObservedObject var engine: FSEngine
     @ObservedObject var model: BrowserModel
     @Binding var dialog: DialogKind?
-    @State private var isDropTargeted = false
+    @State private var dropHover = FileListDropHover()
 
     private var selection: Binding<Set<String>> {
         Binding(
@@ -176,8 +176,8 @@ struct FileTableView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .help(item.url.path)
-                .modifier(FileFolderDrop(item: item, model: model))
+                .leafHelp(item.url.path)
+                .modifier(FileFolderDrop(item: item, model: model, directory: model.currentDirectory, hover: $dropHover))
             }
             .width(min: 200, ideal: 320)
 
@@ -187,7 +187,7 @@ struct FileTableView: View {
                     .monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .modifier(FileFolderDrop(item: item, model: model))
+                    .modifier(FileFolderDrop(item: item, model: model, directory: model.currentDirectory, hover: $dropHover))
             }
             .width(min: 120, ideal: 150)
 
@@ -197,7 +197,7 @@ struct FileTableView: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .modifier(FileFolderDrop(item: item, model: model))
+                    .modifier(FileFolderDrop(item: item, model: model, directory: model.currentDirectory, hover: $dropHover))
             }
             .width(min: 100, ideal: 140)
 
@@ -207,7 +207,7 @@ struct FileTableView: View {
                     .monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .contentShape(Rectangle())
-                    .modifier(FileFolderDrop(item: item, model: model))
+                    .modifier(FileFolderDrop(item: item, model: model, directory: model.currentDirectory, hover: $dropHover))
             }
             .width(min: 70, ideal: 90)
         } rows: {
@@ -251,8 +251,8 @@ struct FileTableView: View {
             }
             .frame(width: 0, height: 0)
         )
-        .onDrop(of: [.fileURL], delegate: FileListDropDelegate(model: model, isTargeted: $isDropTargeted))
-        .overlay { if isDropTargeted { FileDropTargetOverlay(destination: model.currentDirectory) } }
+        .onDrop(of: [.fileURL], delegate: FileListDropDelegate(model: model, directory: model.currentDirectory, hover: $dropHover))
+        .overlay { if let feedback = dropHover.visible { FileDropTargetOverlay(feedback: feedback) } }
     }
 
     @ViewBuilder
@@ -311,7 +311,7 @@ struct FileTableView: View {
         menu.addItem(.separator())
 
         // 粘贴
-        add(L("action.paste", "粘贴"), { model.paste() },
+        add(model.canPaste ? model.pasteTitle(into: model.currentDirectory) : L("action.paste", "粘贴"), { model.paste() },
             enabled: model.canPaste, key: "v", symbol: "clipboard")
         menu.addItem(.separator())
 
@@ -351,7 +351,7 @@ struct FileTableView: View {
         let viewItem = NSMenuItem(title: L("menu.layout", "视图方式"), action: nil, keyEquivalent: "")
         viewItem.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         let viewMenu = NSMenu()
-        for layout in ViewLayout.allCases {
+        for layout in model.availableLayouts {
             let option = ClosureMenuItem(title: layout.title, closure: { [weak model] in model?.setLayout(layout) })
             option.state = model.layout == layout ? .on : .off
             viewMenu.addItem(option)
@@ -409,9 +409,9 @@ struct FileIconGridView: View {
     @State private var iconPositions: [String: CGPoint] = [:]
     @State private var scrollOffset: CGPoint = .zero
     @State private var dragState = IconGridDragState()
-    @State private var isDropTargeted = false
-    @State private var dropDestination: URL?
+    @State private var dropFeedback: FileDropFeedback?
 
+    private var sizedStyle: IconGridStyle { IconGridStyle(isCard: style.isCard, density: model.gridDensity) }
     private var canArrange: Bool { !model.isCategoryView && !model.isSearching && model.currentDirectory?.isFileURL == true }
     private var positionKey: String { model.currentDirectory.map { FileItem.canonicalID(for: $0) } ?? "" }
 
@@ -420,7 +420,7 @@ struct FileIconGridView: View {
         let all = UserDefaults.standard.dictionary(forKey: IconPositionStorage.key) as? [String: [String: [Double]]] ?? [:]
         iconPositions = (all[positionKey] ?? [:]).reduce(into: [:]) { result, pair in
             if pair.value.count == 2, pair.value[0].isFinite, pair.value[1].isFinite {
-                let scale = style.storedPositionScale
+                let scale = sizedStyle.storedPositionScale
                 result[pair.key] = CGPoint(x: min(100_000, max(0, pair.value[0] * scale.width)),
                                            y: min(100_000, max(0, pair.value[1] * scale.height)))
             }
@@ -431,11 +431,11 @@ struct FileIconGridView: View {
         guard canArrange, let current = model.currentDirectory,
               FileItem.canonicalID(for: url.deletingLastPathComponent()) == FileItem.canonicalID(for: current),
               model.displayedItems.contains(where: { $0.id == FileItem.canonicalID(for: url) }) else { return }
-        let x = min(100_000, max(0, point.x + scrollOffset.x - (style.columnPitch - 10) / 2))
-        let y = min(100_000, max(0, point.y + scrollOffset.y - (style.pitch - 10) / 2))
+        let x = min(100_000, max(0, point.x + scrollOffset.x - (sizedStyle.columnPitch - 10) / 2))
+        let y = min(100_000, max(0, point.y + scrollOffset.y - (sizedStyle.pitch - 10) / 2))
         iconPositions[FileItem.canonicalID(for: url)] = CGPoint(x: x, y: y)
         var all = UserDefaults.standard.dictionary(forKey: IconPositionStorage.key) as? [String: [String: [Double]]] ?? [:]
-        let scale = style.storedPositionScale
+        let scale = sizedStyle.storedPositionScale
         all[positionKey] = iconPositions.mapValues { [$0.x / scale.width, $0.y / scale.height] }
         UserDefaults.standard.set(all, forKey: IconPositionStorage.key)
     }
@@ -446,24 +446,26 @@ struct FileIconGridView: View {
     }
 
     var body: some View {
-        NativeIconGrid(style: style, items: model.displayedItems, selectedIDs: model.selectedIDs, cutIDs: model.cutItemIDs,
+        NativeIconGrid(style: sizedStyle, items: model.displayedItems, selectedIDs: model.selectedIDs, cutIDs: model.cutItemIDs,
             onSelectionChange: { model.selectedIDs = $0 },
             positions: canArrange ? iconPositions : [:], onScrollOffset: { offset in
                 if scrollOffset != offset { scrollOffset = offset }
             }, locateIndex: locateTarget?.index, locateRequest: locateTarget?.request,
             makeTile: { AnyView(tile(for: $0)) },
             onNativeDragItems: { item in model.selectedIDs.contains(item.id) ? model.selectedItems : [item] },
-            onNativeDragUpdate: { info in
-                let operation = nativeDragUpdate(info)
-                dropDestination = dragState.destination ?? model.currentDirectory
-                isDropTargeted = !operation.isEmpty
-                return operation
-            },
-            onNativeDragExit: { isDropTargeted = false; nativeDragExit() },
+            onNativeDragUpdate: nativeDragUpdate,
+            onNativeDragExit: { dropFeedback = nil; nativeDragExit() },
             onNativeDragPrepare: { info in dragState.capturePrepared(sequence: info.draggingSequenceNumber) },
             onNativeSourceMove: { point in nativeSourceMove(point) },
             onNativeSourceEnd: { nativeSourceEnd() },
-            onNativeDrop: { info, point in isDropTargeted = false; return nativeDrop(info, point: point) })
+            onNativeDrop: { info, point in dropFeedback = nil; return nativeDrop(info, point: point) })
+            .id(sizedStyle)
+            .onChange(of: model.gridDensity) { _ in
+                loadPositions()
+                if let index = model.displayedItems.firstIndex(where: { model.selectedIDs.contains($0.id) }) {
+                    locateTarget = LocateTarget(index: index)
+                }
+            }
             .onAppear { DragPreviewGeometry.shared.install(); loadPositions(); selectPendingItem() }
             .onChange(of: positionKey) { _ in loadPositions() }
             .onChange(of: canArrange) { _ in loadPositions() }
@@ -478,8 +480,8 @@ struct FileIconGridView: View {
                 selectPendingItem()
             }
         .onDrop(of: [.fileURL], delegate: IconGridFallbackDropDelegate(model: model, canArrange: canArrange,
-            place: savePosition, state: dragState))
-        .overlay { if isDropTargeted { FileDropTargetOverlay(destination: dropDestination) } }
+            place: savePosition, state: dragState, feedback: $dropFeedback))
+        .overlay { if let dropFeedback { FileDropTargetOverlay(feedback: dropFeedback) } }
         // 空白处右键菜单（与详细信息视图一致）
         // 未命中原生滚动容器的空白区域仍使用同一份菜单兜底。
         // 磁贴自己的菜单优先，仍由 FileItemContextMenu 处理。
@@ -518,8 +520,8 @@ struct FileIconGridView: View {
         let wasNativeActive = dragState.nativeActive
         dragState.nativeExitGeneration &+= 1
         dragState.nativeActive = true
-        let isLocal = dragState.isLocal || DragMoveIndicator.shared.hasPreview
-            || info.draggingPasteboard.types?.contains(NSPasteboard.PasteboardType("local.leaffiles.internal-file-drag")) == true
+        let markedLocal = info.draggingPasteboard.types?.contains(NSPasteboard.PasteboardType("local.leaffiles.internal-file-drag")) == true
+        let isLocal = dragState.isLocal || DragMoveIndicator.shared.hasPreview || markedLocal
         dragState.isLocal = isLocal
         if isLocal, case .move = SidebarFolderDrop.operationForLocalDrag(currentDirectory: current) {
             dragState.isMove = true
@@ -529,7 +531,12 @@ struct FileIconGridView: View {
             DragMoveIndicator.shared.positionOverlay(screenCenter: cursor)
         }
         let target = DragPreviewGeometry.shared.destination(currentDirectory: current, local: isLocal, cursor: cursor)
-        let show = SidebarFolderDrop.isMovingToFolder(destination: target, isMove: dragState.isMove)
+        let localCount = markedLocal ? info.draggingPasteboard.pasteboardItems?.count : nil
+        let feedback = SidebarFolderDrop.feedback(current: current, folder: target, localCount: localCount, canArrange: canArrange)
+        let operation = FileDropPolicy.permittedOperation(preferMove: dragState.isMove, allowed: info.draggingSourceOperationMask)
+        let visible = operation.isEmpty || !current.isFileURL ? nil : feedback
+        if visible != dropFeedback { dropFeedback = visible }
+        let show = visible?.kind == .move
         if ProcessInfo.processInfo.environment["WINFILE_DRAG_GEOMETRY"] == "1",
            ProcessInfo.processInfo.systemUptime >= dragState.nextGeometrySample {
             dragState.nextGeometrySample = ProcessInfo.processInfo.systemUptime + 0.5
@@ -545,7 +552,7 @@ struct FileIconGridView: View {
         // SwiftUI's source may offer only copy even when our file policy is a
         // move. The system needs an allowed operation to deliver the drop; the
         // actual move/copy decision remains in model.dropFiles.
-        return FileDropPolicy.permittedOperation(preferMove: dragState.isMove, allowed: info.draggingSourceOperationMask)
+        return operation
     }
 
     private func nativeSourceMove(_ screenPoint: NSPoint?) {
@@ -557,7 +564,10 @@ struct FileIconGridView: View {
         let target = screenPoint.flatMap {
             DragPreviewGeometry.shared.destination(currentDirectory: current, local: true, cursor: $0)
         }
-        let show = SidebarFolderDrop.isMovingToFolder(destination: target, isMove: dragState.isMove)
+        let feedback = SidebarFolderDrop.feedback(current: current, folder: target,
+            localCount: SidebarFolderDrop.currentDraggedURLs.count, canArrange: canArrange)
+        if dragState.nativeActive, dropFeedback != nil, dropFeedback != feedback { dropFeedback = feedback }
+        let show = feedback.kind == .move
         if dragState.destination != target || dragState.showsMoveIndicator != show {
             dragState.destination = target
             dragState.showsMoveIndicator = show
@@ -567,6 +577,7 @@ struct FileIconGridView: View {
     }
 
     private func nativeSourceEnd() {
+        dropFeedback = nil
         dragState.nativeExitGeneration &+= 1
         dragState.nativeActive = false
         dragState.isLocal = false
@@ -634,7 +645,7 @@ struct FileIconGridView: View {
     }
 
     private func tile(for item: FileItem) -> some View {
-        FileTile(style: style, item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id), folderCovers: model.showsFolderCovers && !model.isSearching && !model.isCategoryView)
+        FileTile(style: sizedStyle, item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id), folderCovers: model.showsFolderCovers && !model.isSearching && !model.isCategoryView)
             // 图标视图没有 NSTableView，双击通过标记交给窗口级鼠标监听处理
             .background(
                 FileTileMarker(item: item) {
@@ -654,15 +665,15 @@ struct FileIconGridView: View {
     }
 }
 
-private struct FileDropTargetOverlay: View {
-    let destination: URL?
+struct FileDropTargetOverlay: View {
+    let feedback: FileDropFeedback
     var body: some View {
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
-            if let directory = destination {
-                Text(L("drop.destination", "目标：%@", directory.lastPathComponent))
-                    .font(.caption).padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(8)
-            }
+            Text(feedback.label)
+                .font(.callout.weight(.medium)).lineLimit(2).truncationMode(.middle)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(8)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -676,17 +687,22 @@ struct IconGridFallbackDropDelegate: DropDelegate {
     let canArrange: Bool
     let place: (URL, CGPoint) -> Void
     let state: IconGridDragState
+    @Binding var feedback: FileDropFeedback?
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.fileURL]) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         guard let directory = model.currentDirectory else { return nil }
         if state.nativeActive { return DropProposal(operation: state.isMove ? .move : .copy) }
-        let local = SidebarFolderDrop.isLocal(info) || DragMoveIndicator.shared.hasPreview
+        let markedLocal = SidebarFolderDrop.isLocal(info)
+        let local = markedLocal || DragMoveIndicator.shared.hasPreview
         let move: Bool
         if local, case .move = SidebarFolderDrop.operationForLocalDrag(currentDirectory: directory) { move = true }
         else { move = false }
         let target = DragPreviewGeometry.shared.destination(currentDirectory: directory, local: local)
-        let show = SidebarFolderDrop.isMovingToFolder(destination: target, isMove: move)
+        let count = markedLocal ? info.itemProviders(for: [.fileURL]).count : nil
+        let preview = SidebarFolderDrop.feedback(current: directory, folder: target, localCount: count, canArrange: canArrange)
+        if directory.isFileURL, preview != feedback { feedback = preview }
+        let show = preview.kind == .move
         state.isLocal = local
         state.isMove = move
         state.destination = target
@@ -694,7 +710,11 @@ struct IconGridFallbackDropDelegate: DropDelegate {
         DragMoveIndicator.shared.setVisible(show)
         return DropProposal(operation: move ? .move : .copy)
     }
+    func dropExited(info: DropInfo) {
+        if !state.nativeActive { feedback = nil; DragMoveIndicator.shared.setVisible(false) }
+    }
     func performDrop(info: DropInfo) -> Bool {
+        feedback = nil
         guard let directory = model.currentDirectory else { return false }
         let providers = info.itemProviders(for: [.fileURL])
         guard !providers.isEmpty else { return false }
@@ -746,7 +766,7 @@ struct FileBackgroundContextMenu: View {
             .disabled(!model.supportsDirectoryCreation)
         }
         Divider()
-        Button(WLocalizedString("action.paste", comment: "粘贴")) { model.paste() }
+        Button(model.canPaste ? model.pasteTitle(into: model.currentDirectory) : L("action.paste", "粘贴")) { model.paste() }
             .disabled(!model.canPaste)
         Divider()
         Button(WLocalizedString("action.toggleHidden", comment: "显示/隐藏隐藏文件")) { model.toggleHiddenFiles() }
@@ -765,10 +785,15 @@ struct FileItemContextMenu: View {
     let item: FileItem?
     var contextIDs: Set<String>? = nil
     /// 当前选中项（多选时部分操作作用于全部选中项）
-    var selectedCount: Int { model.selectedCount }
-
     private var sidebarTargets: [FileItem] {
-        model.sidebarContextItems(item: item, ids: contextIDs)
+        if model.isWeChatAttachmentsView { return model.selectedItems }
+        return model.sidebarContextItems(item: item, ids: contextIDs)
+    }
+
+    private func withContextSelection(_ targets: [FileItem], _ action: () -> Void) {
+        guard !targets.isEmpty else { return }
+        if !model.isWeChatAttachmentsView { model.selectedIDs = Set(targets.map(\.id)) }
+        action()
     }
 
     private var sidebarFolders: [FileItem] {
@@ -803,9 +828,11 @@ struct FileItemContextMenu: View {
     }
 
     var body: some View {
-        Button(WLocalizedString("action.open", comment: "打开")) { model.openSelection() }
+        let targets = sidebarTargets
+        let selectedCount = targets.count
+        Button(WLocalizedString("action.open", comment: "打开")) { withContextSelection(targets, model.openSelection) }
         if !sidebarTargets.isEmpty, sidebarTargets.allSatisfy({ $0.url.isFileURL }) {
-            Button(L("shelf.add", "加入文件中转区")) { FileShelfStore.shared.add(sidebarTargets.map(\.url)) }
+            Button(L("shelf.add", "加入文件中转区")) { FileShelfPanel.shared.collectFiles(sidebarTargets.map(\.url)) }
         }
         if !sidebarFolders.isEmpty {
             let alreadyAdded = sidebarFolders.allSatisfy { engine.containsFolder($0.url) }
@@ -819,7 +846,7 @@ struct FileItemContextMenu: View {
         if !model.isAndroidPath || !model.selectedAndroidEntries.filter({ !$0.isDirectory }).isEmpty {
             Button(L("action.quickLook", "快速预览")) {
                 if let archive = singleContextArchive { model.previewArchive(archive) }
-                else { model.previewSelection() }
+                else { withContextSelection(targets, model.previewSelection) }
             }
         }
         // 安卓文件在本机没有可用的打开方式，只在本地条目上提供
@@ -860,24 +887,30 @@ struct FileItemContextMenu: View {
         Divider()
         if let item, AndroidURL.isAndroid(item.url) {
             Button(L("android.downloadToLocal", "下载到本机…")) {
-                model.downloadSelectedToLocalFolder()
+                withContextSelection(targets, model.downloadSelectedToLocalFolder)
             }
         } else {
-            Button(WLocalizedString("action.reveal", comment: "在访达中显示")) { model.revealSelection() }
+            Button(WLocalizedString("action.reveal", comment: "在访达中显示")) { withContextSelection(targets, model.revealSelection) }
         }
         processingActions
         Divider()
-        Button(WLocalizedString("action.cut", comment: "剪切")) { model.cutSelectionToClipboard() }
-        Button(WLocalizedString("action.copy", comment: "复制")) { model.copySelectionToClipboard() }
-        if selectedCount == 1, let item, item.isDirectory {
-            Button(WLocalizedString("action.pasteInto", comment: "粘贴到此处")) { model.paste() }
-                .disabled(!model.canPaste)
+        Button(WLocalizedString("action.cut", comment: "剪切")) { withContextSelection(targets, model.cutSelectionToClipboard) }
+        Button(WLocalizedString("action.copy", comment: "复制")) { withContextSelection(targets, model.copySelectionToClipboard) }
+        if selectedCount == 1, let folder = targets.first, folder.isBrowsableFolder {
+            Button(model.pasteTitle(into: folder.url)) { model.paste(into: folder.url) }
+                .disabled(!model.canPaste(into: folder.url))
+                .accessibilityIdentifier("files.pasteIntoFolder")
+        }
+        if model.showsFileList, !targets.isEmpty, targets.allSatisfy({ $0.url.isFileURL }) {
+            Button(L("shelf.moveTo", "移动到…")) { model.chooseMoveDestination(for: targets) }
+                .disabled(!model.canMutateFiles)
+                .accessibilityIdentifier("files.moveTo")
         }
         Menu(WLocalizedString("action.copyAs", comment: "复制为")) {
-            Button(WLocalizedString("action.copyPath", comment: "完整路径")) { model.copyPathToClipboard() }
-            Button(WLocalizedString("action.copyName", comment: "文件名")) { model.copyNameToClipboard() }
+            Button(WLocalizedString("action.copyPath", comment: "完整路径")) { withContextSelection(targets) { model.copyPathToClipboard() } }
+            Button(WLocalizedString("action.copyName", comment: "文件名")) { withContextSelection(targets, model.copyNameToClipboard) }
             Button(WLocalizedString("action.copyDir", comment: "所在目录")) {
-                model.copyPathToClipboard(includeDirectory: true)
+                withContextSelection(targets) { model.copyPathToClipboard(includeDirectory: true) }
             }
         }
         Divider()
@@ -899,9 +932,9 @@ struct FileItemContextMenu: View {
             }.disabled(!model.canCompress(itemsToZip))
             Divider()
         }
-        Button(WLocalizedString("menu.duplicate", comment: "制作副本")) { model.duplicateSelection() }
+        Button(WLocalizedString("menu.duplicate", comment: "制作副本")) { withContextSelection(targets, model.duplicateSelection) }
         if selectedCount > 1, !model.isAndroidPath {
-            Button(L("rename.batch", "批量重命名")) { dialog = .batchRename(model.selectedItems) }
+            Button(L("rename.batch", "批量重命名")) { dialog = .batchRename(targets) }
                 .disabled(!model.canMutateFiles)
         }
         Button(WLocalizedString("action.rename", comment: "重命名…")) {
@@ -909,11 +942,16 @@ struct FileItemContextMenu: View {
         }
         .disabled(selectedCount != 1)
         Button(model.deleteActionTitle, role: .destructive) {
-            model.deleteSelection()
+            withContextSelection(targets) { model.deleteSelection() }
         }
         Divider()
         Button(WLocalizedString("action.getInfo", comment: "显示简介")) {
-            NotificationCenter.default.post(name: .winFileGetInfo, object: nil)
+            let targets = sidebarTargets
+            if targets.allSatisfy({ $0.url.isFileURL }) {
+                model.showFinderInfo(for: targets)
+            } else {
+                NotificationCenter.default.post(name: .winFileGetInfo, object: model.tabManager)
+            }
         }
     }
 }

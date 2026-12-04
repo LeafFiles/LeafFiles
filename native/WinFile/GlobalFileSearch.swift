@@ -120,6 +120,7 @@ struct GlobalSearchShortcutControl: View {
 
     private struct Recorder: NSViewRepresentable {
         let service: GlobalFileSearch
+        @Environment(\.leafHoverHelpEnabled) private var showsHoverHelp
         func makeNSView(context: Context) -> ShortcutButton {
             let button = ShortcutButton()
             button.bezelStyle = .rounded
@@ -130,7 +131,9 @@ struct GlobalSearchShortcutControl: View {
         func updateNSView(_ button: ShortcutButton, context: Context) {
             button.currentTitle = service.shortcut.label
             if !button.recording { button.title = service.shortcut.label }
-            button.toolTip = L("globalSearch.record", "录制全局搜索快捷键")
+            let hint = L("globalSearch.record", "录制全局搜索快捷键")
+            button.toolTip = showsHoverHelp ? hint : nil
+            button.setAccessibilityHelp(hint)
         }
     }
 

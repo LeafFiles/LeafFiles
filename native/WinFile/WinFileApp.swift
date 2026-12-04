@@ -25,6 +25,7 @@ struct WinFileApp: App {
                 .environment(\.locale, localization.locale)
                 .frame(minWidth: 860, minHeight: 520)
         }
+        .defaultSize(width: 1180, height: 720)
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands { WinFileCommands(engine: engine) }
 
@@ -68,9 +69,11 @@ struct WinFileApp: App {
         let resource = choice == .original ? "ClassicAppIcon" : "AppIcon"
         NSApp.applicationIconImage = Bundle.main.url(forResource: resource, withExtension: "icns")
             .flatMap { NSImage(contentsOf: $0) }
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name("local.winfile.mac.DockIconChanged"), object: nil,
-            userInfo: ["choice": choice.rawValue], deliverImmediately: true)
+        if let identifier = Bundle.main.bundleIdentifier {
+            DistributedNotificationCenter.default().postNotificationName(
+                Notification.Name("\(identifier).DockIconChanged"), object: nil,
+                userInfo: ["choice": choice.rawValue], deliverImmediately: true)
+        }
     }
 
     func promptAfterUpgradeIfNeeded(wasExistingUser: Bool) {
@@ -154,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         //
         // 必须在窗口创建前设置，因此放在 willFinishLaunching（而非 didFinish）。
         NSWindow.allowsAutomaticWindowTabbing = false
+        ExternalFileRequests.shared.collectFiles = { FileShelfPanel.shared.collectFiles($0) }
         NSApp.servicesProvider = ExternalFileRequests.shared
         // 应用级设置可能被 SwiftUI 在创建窗口时覆盖，因此再加一道窗口级保险
         installTabbingGuard()
@@ -401,6 +405,12 @@ struct WinFileCommands: Commands {
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model?.currentDirectory == nil)
 
+            Button(WLocalizedString("action.getInfo", comment: "显示简介")) {
+                if let model { model.showFinderInfo(for: model.selectedItems) }
+            }
+            .keyboardShortcut("i", modifiers: .command)
+            .disabled(model?.selectedItems.first?.url.isFileURL != true || NSApp.keyWindow?.attachedSheet != nil)
+
             Button(WLocalizedString("menu.newTab", comment: "在新窗口中打开")) {
                 if let url = model?.currentDirectory {
                     NSWorkspace.shared.open(url)
@@ -454,7 +464,7 @@ struct WinFileCommands: Commands {
                 get: { model?.layout ?? .details },
                 set: { model?.setLayout($0) }
             )) {
-                ForEach(ViewLayout.allCases, id: \.self) { layout in Text(layout.title).tag(layout) }
+                ForEach(model?.availableLayouts ?? [], id: \.self) { layout in Text(layout.title).tag(layout) }
             }
             if let model, model.canRememberFolderDisplay {
                 Button(model.folderDisplayActionTitle) { model.toggleFolderDisplay() }

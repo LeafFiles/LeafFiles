@@ -100,14 +100,15 @@ enum FileShelfDrop {
     }
 
     @MainActor @discardableResult
-    static func receive(_ providers: [NSItemProvider], completion: @escaping ([URL], Int) -> Void) -> Bool {
+    static func receive(_ providers: [NSItemProvider], store: FileShelfStore? = nil, completion: @escaping ([URL], Int) -> Void) -> Bool {
         guard !providers.isEmpty else { return false }
         let directory = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("LeafFiles", isDirectory: true)
-        let generation = FileShelfStore.shared.clearGeneration
+        let store = store ?? .shared
+        let generation = store.clearGeneration
         Task {
             let (urls, skipped) = await load(providers, directory: directory)
-            guard generation == FileShelfStore.shared.clearGeneration else { return }
+            guard generation == store.clearGeneration else { return }
             completion(urls, skipped)
         }
         return true
@@ -124,12 +125,16 @@ enum FileShelfDrop {
     }
 
     @MainActor static func paste() {
+        paste(to: .all)
+    }
+
+    @MainActor static func paste(to scope: FileShelfScope, store: FileShelfStore? = nil) {
         let providers = providers(from: .general)
-        let store = FileShelfStore.shared
+        let store = store ?? .shared
         guard providers.contains(where: offersFileOrImage) else {
             store.message = L("shelf.noPasteImage", "剪贴板里没有可导入的图片或文件。可先将表情另存为图片，再拖入。")
             return
         }
-        receive(providers) { urls, skipped in store.add(urls, unreadable: skipped) }
+        receive(providers, store: store) { urls, skipped in store.add(urls, unreadable: skipped, in: scope) }
     }
 }

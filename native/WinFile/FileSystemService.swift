@@ -185,6 +185,7 @@ enum FileSystemService {
                              recursive: Bool = true, includeText: Bool = false, includeImageText: Bool = false,
                              imageIndex: ImageTextIndex = .shared,
                              progress: (Int) -> Void = { _ in },
+                             partial: ((FileScanReport) -> Void)? = nil,
                              cancelled: () -> Bool = { false }) -> FileScanReport {
         guard (!text.isEmpty || criteria.isActive), criteria.isValid else { return FileScanReport() }
         var excerpts: [String: String] = [:]
@@ -192,8 +193,26 @@ enum FileSystemService {
         let generation = imageIndex.currentGeneration
         var readFailures = 0
         let directory = root.standardizedFileURL.resolvingSymlinksInPath()
+        var batch = FileScanReport(searchRoot: directory)
+        var nextBatch = Date.distantPast
+        func publishBatchIfDue() {
+            guard let partial, !batch.items.isEmpty, Date() >= nextBatch else { return }
+            partial(batch)
+            batch = FileScanReport(searchRoot: directory)
+            nextBatch = Date().addingTimeInterval(0.15)
+        }
         var report = scanFiles(under: [directory], depth: recursive ? Int.max : 0, limit: limit, entryLimit: entryLimit,
-                         showHidden: showHidden, cancelled: cancelled, progress: progress) { item in
+                         showHidden: showHidden, cancelled: cancelled, progress: { count in
+            progress(count)
+            publishBatchIfDue()
+        }, onMatch: { item, visited in
+            guard partial != nil else { return }
+            batch.visited = visited
+            batch.items.append(item)
+            batch.excerpts[item.id] = excerpts[item.id]
+            if imageMatches.contains(item.id) { batch.imageTextMatches.insert(item.id) }
+            publishBatchIfDue()
+        }) { item in
             guard criteria.matches(item) else { return false }
             if text.isEmpty || item.name.localizedCaseInsensitiveContains(text) { return true }
             if includeImageText, item.category == .image {
@@ -218,6 +237,7 @@ enum FileSystemService {
                 return false
             }
         }
+        if !batch.items.isEmpty { partial?(batch) }
         report.imageTextMatches = imageMatches.intersection(report.items.map(\.id))
         report.searchRoot = directory
         report.inaccessibleCount += readFailures
@@ -287,6 +307,7 @@ enum FileSystemService {
 
     private static func scanFiles(under roots: [URL], depth: Int, limit: Int, entryLimit: Int,
                                   showHidden: Bool, excluding: Set<String> = [], cancelled: () -> Bool, progress: (Int) -> Void = { _ in },
+                                  onMatch: (FileItem, Int) -> Void = { _, _ in },
                                   onPartial: ([FileItem]) -> Void = { _ in },
                                   matching: (FileItem) -> Bool) -> FileScanReport {
         var result = FileScanReport()
@@ -323,6 +344,7 @@ enum FileSystemService {
                 if matching(item), seenFiles.insert(item.id).inserted {
                     if result.items.count >= limit { result.limitReached = true; return }
                     result.items.append(item)
+                    onMatch(item, result.visited)
                     if result.items.count % 128 == 0, Date().timeIntervalSince(lastPartial) >= 0.5 {
                         lastPartial = Date(); onPartial(result.items)
                     }

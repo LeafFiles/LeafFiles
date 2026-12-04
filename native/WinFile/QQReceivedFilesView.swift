@@ -119,13 +119,13 @@ struct QQReceivedFilesView: View {
                 HStack(spacing: 8) {
                     WorkspaceFileGlyph(symbol: "doc", color: WorkspaceAppearance.ink)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(file.url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(file.url.lastPathComponent)
+                        Text(file.url.lastPathComponent).lineLimit(1).truncationMode(.middle).leafHelp(file.url.lastPathComponent)
                         let parent = file.url.deletingLastPathComponent()
                         Button { model.openContainingFolder(of: file.url) } label: {
                             Text(FileSystemService.abbreviate(parent)).font(.caption).lineLimit(1).truncationMode(.middle)
                         }
                         .buttonStyle(.link)
-                        .help(L("action.openContainingFolder", "打开所在文件夹") + "\n" + parent.path)
+                        .leafHelp(L("action.openContainingFolder", "打开所在文件夹") + "\n" + parent.path)
                     }
                 }
             }.width(min: 135, ideal: 340)

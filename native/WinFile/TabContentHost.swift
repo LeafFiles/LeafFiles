@@ -86,6 +86,8 @@ struct TabContentHost: View {
                 AppDataView(engine: engine, model: model)
             } else if case .androidDevice(let serial) = model.selection {
                 AndroidDeviceView(model: model, serial: serial)
+            } else if model.layout == .columns, let directory = model.currentDirectory {
+                FileColumnsView(model: model, directory: directory, dialog: $dialog)
             } else if model.layout == .details {
                 FileTableView(engine: engine, model: model, dialog: $dialog)
             } else {
@@ -94,7 +96,7 @@ struct TabContentHost: View {
             }
             // 仅文件列表视图才显示空状态；自定义页面（主页/此电脑/应用数据/
             // 安卓设备/应用程序）不使用 displayedItems，否则会误报"此文件夹为空"
-            if model.showsFileList && !model.isBusy {
+            if model.showsFileList && !model.isBusy && model.layout != .columns {
                 if let error = model.directoryReadError, !model.isSearching, !model.isCategoryView {
                     VStack(spacing: 12) {
                         Image(systemName: "folder.badge.questionmark").font(.system(size: 36)).foregroundStyle(.secondary)
@@ -162,7 +164,7 @@ struct TabContentHost: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(L("category.settings.open", "扫描设置…"))
+                    .leafHelp(L("category.settings.open", "扫描设置…"))
                     .accessibilityLabel(defaultLabel + " · " + L("category.settings.open", "扫描设置…"))
                     .accessibilityIdentifier("category.scan.settings")
                     Spacer(minLength: 4)
@@ -176,13 +178,13 @@ struct TabContentHost: View {
                         .disabled(!model.canExpandScan)
                 }.padding(8).background(.regularMaterial)
             }
-            if let outcome = model.lastTransferOutcome,
-               model.isFileShelfView || !outcome.isMoving || !outcome.failures.isEmpty || outcome.cancelled {
-                FileTransferSummary(outcome: outcome, dismiss: { model.lastTransferOutcome = nil },
+            if let outcome = model.lastTransferOutcome {
+                FileTransferSummary(outcome: outcome, route: outcome.jobID == model.fileTransferJob?.id ? model.fileTransferJob?.routeDescription : nil,
+                                    dismiss: { model.lastTransferOutcome = nil },
                                     openResult: model.openTransferResult, retry: model.retryFileTransfer)
             }
-            if let progress = model.fileTransferProgress {
-                FileTransferBanner(progress: progress, cancel: { model.cancelFileTransfer() })
+            if model.fileTransferProgress != nil, let job = model.fileTransferJob {
+                FileTransferBanner(job: job, cancel: { model.cancelFileTransfer() })
             }
             if let progress = model.transferProgress {
                 AndroidTransferBanner(progress: progress, cancel: androidTransferCancellation)

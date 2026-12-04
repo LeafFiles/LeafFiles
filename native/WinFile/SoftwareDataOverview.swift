@@ -68,7 +68,7 @@ struct SoftwareDataOverview: View {
     private var stopMeasuringButton: some View {
         Button { store.cancelSoftwareDataMeasurement() } label: { Image(systemName: "xmark.circle") }
             .buttonStyle(.borderless)
-            .help(L("software.data.stop", "停止统计目录大小"))
+            .leafHelp(L("software.data.stop", "停止统计目录大小"))
             .accessibilityLabel(L("software.data.stop", "停止统计目录大小"))
     }
 
@@ -105,7 +105,7 @@ struct SoftwareDataOverview: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(location.kind.title).font(.callout.weight(.medium))
                 Text(FileSystemService.abbreviate(location.url)).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle).help(location.url.path).textSelection(.enabled)
+                    .lineLimit(1).truncationMode(.middle).leafHelp(location.url.path).textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let usage, usage.isReadable && (!usage.isPartial || usage.fileCount > 0) {
@@ -129,7 +129,7 @@ struct SoftwareDataOverview: View {
                 DispatchQueue.main.async { openFolder(location.url) }
             } label: { Image(systemName: "arrow.up.forward.square") }
                 .buttonStyle(.borderless)
-                .help(L("action.openFolderInNewTab", "在新页签中打开文件夹"))
+                .leafHelp(L("action.openFolderInNewTab", "在新页签中打开文件夹"))
                 .accessibilityLabel(L("software.data.open", "打开 %@", location.url.path))
                 .disabled(usage?.isReadable == false)
         }

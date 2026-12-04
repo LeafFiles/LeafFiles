@@ -49,7 +49,7 @@ enum SnapshotRenderer {
 
     /// 视图模式：详情 / 大图标 / 主页 / 此电脑
     /// （分类与搜索依赖 Table 异步回填，不适合离屏截图，见文件头说明）
-    enum Mode: String { case details, icons, cards, split, home, thisPC, category, wechat, storage, software, qq, analysis, search, archive }
+    enum Mode: String { case details, icons, cards, split, home, thisPC, category, wechat, storage, software, qq, analysis, search, archive, shelf }
 
     private static var snapshotFolder: URL? {
         let arguments = CommandLine.arguments
@@ -60,7 +60,7 @@ enum SnapshotRenderer {
     @MainActor
     static func render(path: String, mode: Mode = .details) {
         NSApp.appearance = NSAppearance(named: CommandLine.arguments.contains("--dark-preview") ? .darkAqua : .aqua)
-        if mode == .search || mode == .archive { renderDialogPreview(path: path, mode: mode); return }
+        if [.search, .archive, .shelf].contains(mode) { renderDialogPreview(path: path, mode: mode); return }
         if mode == .storage || mode == .software || mode == .qq || mode == .analysis { renderStoragePreview(path: path, mode: mode); return }
         if mode == .wechat { renderWeChatPreview(path: path); return }
         let defaults = UserDefaults.standard
@@ -70,7 +70,7 @@ enum SnapshotRenderer {
             else { defaults.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "WinFile") }
         }
         let fm = FileManager.default
-        let suppliedFolder = (mode == .icons || mode == .cards) ? snapshotFolder : nil
+        let suppliedFolder = [.home, .icons, .cards].contains(mode) ? snapshotFolder : nil
         let demo = suppliedFolder ?? makeDemoFolder()
         defer { if suppliedFolder == nil { try? fm.removeItem(at: demo) } }
 
@@ -97,7 +97,7 @@ enum SnapshotRenderer {
             if let first = model.items.first(where: { !$0.isContainer }) {
                 model.selectedIDs = [first.id]
             }
-        case .home, .thisPC, .wechat, .storage, .software, .qq, .analysis, .search, .archive:
+        case .home, .thisPC, .wechat, .storage, .software, .qq, .analysis, .search, .archive, .shelf:
             engine.restrictScopeForTesting([demo])
         case .category:
             // 分类视图：用于验证网格是否完整渲染所有条目
@@ -379,8 +379,9 @@ enum SnapshotRenderer {
     /// lets the same fixture verify real table selection, resizing and Quick Look.
     private static func renderDialogPreview(path: String, mode: Mode) {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("WinFile-Dialog-Preview-" + UUID().uuidString)
-        defer { try? fm.removeItem(at: root) }
+        let temporary = fm.temporaryDirectory.appendingPathComponent("WinFile-Dialog-Preview-" + UUID().uuidString)
+        let root = mode == .shelf ? temporary.appendingPathComponent("工作项目/十二月交付", isDirectory: true) : temporary
+        defer { try? fm.removeItem(at: temporary) }
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: true)
             let note = root.appendingPathComponent("项目说明.txt")
@@ -393,31 +394,42 @@ enum SnapshotRenderer {
             try "LeafFiles\n\n这是嵌套目录中的安全测试文档。\n".write(to: nested.appendingPathComponent("阅读说明.txt"), atomically: true, encoding: .utf8)
             try fm.createDirectory(at: folders.appendingPathComponent("空文件夹"), withIntermediateDirectories: true)
             var sources = [note, table, folders]
-            if mode == .archive {
-                let colors = root.appendingPathComponent("品牌色.json")
+            if mode == .archive || mode == .shelf {
+                let design = mode == .shelf ? folders : root
+                let colors = design.appendingPathComponent("品牌色.json")
                 try ##"{"accent":"#19845E","background":"#FFFFFF"}"##.write(to: colors, atomically: true, encoding: .utf8)
                 let handoff = root.appendingPathComponent("交付说明.md")
                 try "# 客户端交付\n\n图标、配色及文件清单。".write(to: handoff, atomically: true, encoding: .utf8)
                 sources += [colors, handoff]
-                let icon = root.appendingPathComponent("应用图标.png")
+                let icon = design.appendingPathComponent("应用图标.png")
                 if let tiff = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath).tiffRepresentation,
                    let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                     try png.write(to: icon)
                     sources.append(icon)
                 }
-                let brief = root.appendingPathComponent("设计规范.pdf")
+                let brief = design.appendingPathComponent("设计规范.pdf")
                 let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 540, height: 720))
                 page.string = "LeafFiles 设计规范\n\n图标与配色"
                 try page.dataWithPDF(inside: page.bounds).write(to: brief)
                 sources.append(brief)
             }
-            let archive = try ArchiveService.compress(sources, to: root, name: "项目交付资料")
+            let archiveSources = mode == .shelf ? sources.filter { $0.deletingLastPathComponent().path == root.path } : sources
+            let archive = try ArchiveService.compress(archiveSources, to: root, name: "项目交付资料")
             let directory = mode == .search ? snapshotFolder ?? root : root
             let engine = FSEngine(); engine.restrictScopeForTesting([directory])
             let browser = BrowserModel(engine: engine, startDirectory: directory)
             if CommandLine.arguments.contains("--advanced-preview") { browser.searchCriteria = FileSearchCriteria(extensions: ["txt"]) }
             let content: AnyView
-            if mode == .archive {
+            let shelfDomain = "LeafFiles.Snapshot.Shelf." + UUID().uuidString
+            defer { if mode == .shelf { UserDefaults.standard.removePersistentDomain(forName: shelfDomain) } }
+            if mode == .shelf, let defaults = UserDefaults(suiteName: shelfDomain) {
+                let shelf = FileShelfStore(defaults: defaults)
+                shelf.add(sources + [archive])
+                NativeTestSuite.waitFor { shelf.entries.count == sources.count + 1 }
+                _ = shelf.createCollection("设计评审", including: shelf.entries.filter { $0.url.pathExtension == "png" || $0.url.pathExtension == "pdf" })
+                _ = shelf.createCollection("客户交付", including: shelf.entries.filter { $0.url.pathExtension == "md" || $0.url.pathExtension == "zip" })
+                content = AnyView(FileShelfManagementView(model: browser, store: shelf))
+            } else if mode == .archive {
                 content = AnyView(ArchivePreviewSheet(request: ArchivePreviewRequest(archive: archive, destination: root), browser: browser))
             } else {
                 let arguments = CommandLine.arguments

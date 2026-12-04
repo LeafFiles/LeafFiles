@@ -9,6 +9,7 @@ final class FileClipboard: ObservableObject {
     let pasteboard: NSPasteboard
     private var local: ClipboardPayload?
     private var android: BrowserModel.AndroidClipboardPayload?
+    private var movingAndroidGeneration: Int?
     private var observedChangeCount: Int
     private var timer: Timer?
 
@@ -53,6 +54,23 @@ final class FileClipboard: ObservableObject {
         local = nil
         android = payload
         revision += 1
+    }
+    func beginAndroidMove(ifGeneration generation: Int) -> Bool {
+        guard androidPayload?.isCut == true, pasteboard.changeCount == generation,
+              movingAndroidGeneration != generation else { return false }
+        movingAndroidGeneration = generation
+        return true
+    }
+    func finishAndroidMove(completed: Int, ifGeneration generation: Int) {
+        guard movingAndroidGeneration == generation else { return }
+        movingAndroidGeneration = nil
+        guard let payload = androidPayload, pasteboard.changeCount == generation, completed > 0 else { return }
+        let remaining = Array(payload.entries.dropFirst(completed))
+        if remaining.isEmpty { clear(ifGeneration: generation) }
+        else {
+            android = BrowserModel.AndroidClipboardPayload(entries: remaining, isCut: true)
+            revision += 1
+        }
     }
     func clear(ifGeneration generation: Int) {
         guard pasteboard.changeCount == generation else { return }

@@ -2,7 +2,9 @@
 import AppKit
 import Foundation
 import Combine
+import SwiftUI
 import Security
+import Darwin
 
 // MARK: - 侧边栏位置
 
@@ -161,19 +163,24 @@ final class FSEngine: ObservableObject {
     @Published private(set) var volumes: [SidebarPlace] = []
     @Published private(set) var networkLocations: [MountedNetworkLocation] = []
     @Published private(set) var authorizedRoots: [URL] = []
+    @Published private(set) var unavailableFavoritePaths: Set<String> = []
     @Published private(set) var categoryCounts: [FileCategory: Int] = [:]
     @Published private(set) var countingCategories = false
     @Published var lastError: String?
 
-    /// 已添加根路径快照：由主线程在变化时更新，nonisolated 代码只读
-    private nonisolated(unsafe) static var allowedPathsSnapshot: [String] = []
     /// 用户添加的常用文件夹（本地版直接记录路径，无需沙盒书签）
     private var addedFolderPaths: [String] = []
+    private var favoriteAvailabilityTask: Task<Void, Never>?
     private var countTask: Task<Void, Never>?
     private var countCancellation: ScanCancellation?
     private var languageSubscription: AnyCancellable?
     private var volumeSubscriptions = Set<AnyCancellable>()
     private let networkSnapshot: () -> [MountedNetworkLocation]?
+
+    private static let favoriteNamesKey = "SidebarFavoriteNames"
+    @Published private var favoriteNames = UserDefaults.standard.dictionary(forKey: favoriteNamesKey) as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(favoriteNames, forKey: Self.favoriteNamesKey) }
+    }
 
     private let foldersKey = "AddedFolderPaths"
 
@@ -193,6 +200,9 @@ final class FSEngine: ObservableObject {
                 .receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshMountedLocations() }
                 .store(in: &volumeSubscriptions)
         }
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshFavoriteAvailability() }
+            .store(in: &volumeSubscriptions)
         languageSubscription = Localization.shared.objectWillChange.receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.buildPlaces()
@@ -246,6 +256,7 @@ final class FSEngine: ObservableObject {
 
     func refreshMountedLocations() {
         buildVolumes()
+        refreshFavoriteAvailability()
         scheduleCategoryCount(force: true)
         NotificationCenter.default.post(name: .winFileVolumesChanged, object: self)
     }
@@ -261,14 +272,25 @@ final class FSEngine: ObservableObject {
     }
 
     private func refreshAuthorizedRoots() {
-        // 只保留仍然存在的目录
-        let alive = addedFolderPaths.filter { FileManager.default.fileExists(atPath: $0) }
-        if alive.count != addedFolderPaths.count {
-            addedFolderPaths = alive
-            saveAddedFolders()
+        authorizedRoots = addedFolderPaths.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        refreshFavoriteAvailability()
+    }
+
+    private func refreshFavoriteAvailability() {
+        favoriteAvailabilityTask?.cancel()
+        let favorites = authorizedRoots
+        favoriteAvailabilityTask = Task.detached(priority: .utility) { [weak self] in
+            var missing = Set<String>()
+            for url in favorites {
+                guard !Task.isCancelled else { return }
+                if !Self.isSidebarFolder(url) { missing.insert(url.path) }
+            }
+            let unavailable = missing
+            await MainActor.run { [weak self] in
+                guard !Task.isCancelled, let self, self.unavailableFavoritePaths != unavailable else { return }
+                self.unavailableFavoritePaths = unavailable
+            }
         }
-        authorizedRoots = alive.map { URL(fileURLWithPath: $0) }
-        refreshAllowedSnapshot()
     }
 
     /// 添加一个常用文件夹（本地版直接访问，无需授权）
@@ -318,12 +340,26 @@ final class FSEngine: ObservableObject {
         return result
     }
 
-    /// Existing favorites remain untouched, including paths seeded by older versions.
+    func setFavoriteName(_ name: String?, for url: URL) {
+        guard containsFolder(url) else { return }
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        favoriteNames[url.standardizedFileURL.path] = trimmed?.isEmpty == false ? trimmed : nil
+    }
+
+    func hasFavoriteName(_ url: URL) -> Bool { favoriteNames[url.standardizedFileURL.path] != nil }
+
+    func moveFolders(from offsets: IndexSet, to destination: Int) {
+        addedFolderPaths.move(fromOffsets: offsets, toOffset: destination)
+        saveAddedFolders()
+        refreshAuthorizedRoots()
+    }
+
     func favoriteDisplayName(_ url: URL) -> String {
+        if let name = favoriteNames[url.standardizedFileURL.path] { return name }
         if let standard = places.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
             return standard.name
         }
-        return FileManager.default.displayName(atPath: url.path)
+        return unavailableFavoritePaths.contains(url.path) ? url.lastPathComponent : FileManager.default.displayName(atPath: url.path)
     }
 
     /// 移动收藏项（右键「上移/下移」与拖拽排序）
@@ -347,16 +383,17 @@ final class FSEngine: ObservableObject {
     /// 从常用列表移除单个文件夹
     func removeFolder(_ url: URL) {
         let path = url.standardizedFileURL.path
+        favoriteNames[path] = nil
         addedFolderPaths.removeAll { $0 == path }
         saveAddedFolders()
         refreshAuthorizedRoots()
     }
 
     func removeAllAddedFolders() {
+        favoriteNames = [:]
         addedFolderPaths = []
         saveAddedFolders()
-        authorizedRoots = []
-        refreshAllowedSnapshot()
+        refreshAuthorizedRoots()
         categoryCounts = [:]
     }
 
@@ -403,7 +440,7 @@ final class FSEngine: ObservableObject {
     func restrictScopeForTesting(_ urls: [URL]) {
         scopeOverrideForTesting = urls
         authorizedRoots = urls
-        refreshAllowedSnapshot()
+        refreshFavoriteAvailability()
     }
 
     /// 标准常用文件夹
@@ -416,13 +453,6 @@ final class FSEngine: ObservableObject {
 
     /// 本地使用形态下始终放行（保留方法以便上层调用无需分支）
     nonisolated func isAllowed(_ url: URL) -> Bool { true }
-
-    /// 授权集合变化后刷新快照（主线程调用）
-    private func refreshAllowedSnapshot() {
-        FSEngine.allowedPathsSnapshot = authorizedRoots.map {
-            $0.standardizedFileURL.resolvingSymlinksInPath().path
-        }
-    }
 
     // MARK: - 目录列表
 
@@ -523,12 +553,25 @@ final class FSEngine: ObservableObject {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         // "/" 与 ":" 在 macOS 文件名中非法（POSIX 层允许 ":"，但访达会显示成 "/"，
         // 跨应用复制时还会出问题，因此一并拒绝）
-        guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains(":") else { throw FSError.invalidName }
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
+              !trimmed.contains("/"), !trimmed.contains(":"), !trimmed.contains("\0") else { throw FSError.invalidName }
         let target = item.url.deletingLastPathComponent().appendingPathComponent(trimmed)
         guard target.path != item.url.path else { return item.url }
-        guard !FileManager.default.fileExists(atPath: target.path) else { throw FSError.nameExists(trimmed) }
-        try FileManager.default.moveItem(at: item.url, to: target)
+        try moveWithoutReplacing(from: item.url, to: target)
         return target
+    }
+
+    /// Darwin can change the spelling of a single directory entry while atomically excluding a different target.
+    nonisolated static func moveWithoutReplacing(from source: URL, to target: URL) throws {
+        if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 { return }
+        let failure = errno
+        if failure == EEXIST { throw FSError.nameExists(target.lastPathComponent) }
+        if failure == EXDEV || failure == ENOTSUP {
+            // Foundation also supports cross-volume moves and volumes without exclusive rename.
+            try FileManager.default.moveItem(at: source, to: target)
+            return
+        }
+        throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
     }
 
     /// 移到废纸篓（原生 API，沙盒允许）

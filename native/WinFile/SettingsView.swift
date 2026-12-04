@@ -11,6 +11,7 @@ struct SettingsView: View {
     @ObservedObject private var shelfPanel = FileShelfPanel.shared
     @AppStorage("StartFolderPath") private var startFolderPath: String = ""
     @AppStorage("ShowHiddenFiles") private var showHidden: Bool = false
+    @AppStorage(LeafButtonHelpPreference.key) private var showsHoverHelp = true
     @AppStorage("ViewLayout") private var layoutRaw: String = ViewLayout.details.rawValue
     @AppStorage(BrowserWindowCommands.settingsPaneKey) private var selectedPane = "general"
     @AppStorage(FileReturnAction.preferenceKey) private var fileReturnAction: FileReturnAction = .rename
@@ -82,7 +83,7 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(title)
+        .leafHelp(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -147,6 +148,12 @@ struct SettingsView: View {
                 }
                 settingsRow(L("settings.showHidden", "显示隐藏文件"), compact: compact) {
                     Toggle(L("settings.showHidden", "显示隐藏文件"), isOn: $showHidden).labelsHidden().toggleStyle(.switch)
+                }
+                settingsRow(L("settings.hoverHelp", "悬停文字提示"),
+                            detail: L("settings.hoverHelp.detail", "指针停留时，显示按钮说明、完整路径等提示。"), compact: compact) {
+                    Toggle(L("settings.hoverHelp", "悬停文字提示"), isOn: $showsHoverHelp)
+                        .labelsHidden().toggleStyle(.switch)
+                        .accessibilityIdentifier("settings.hoverHelp")
                 }
                 settingsRow(L("update.automatic", "每次启动时检查更新"), detail: L("update.hint", "发现新版本时提示安装；可以跳过此版本或下次再说。"), compact: compact) {
                     Toggle(L("update.automatic", "每次启动时检查更新"), isOn: Binding(
@@ -423,10 +430,10 @@ struct CategoryScanSettingsView: View {
                             ForEach(rule.paths, id: \.self) { path in
                                 HStack {
                                     Image(systemName: "folder")
-                                    Text((path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).help(path)
+                                    Text((path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).leafHelp(path)
                                     Spacer()
                                     Button { preferences.remove(path, for: selectedCategory) } label: { Image(systemName: "minus.circle") }
-                                        .buttonStyle(.borderless).help(L("category.settings.remove", "移除扫描目录"))
+                                        .buttonStyle(.borderless).leafHelp(L("category.settings.remove", "移除扫描目录"))
                                 }
                             }
                             Button(L("category.settings.add", "添加扫描目录…")) { choosingFolder = true }
@@ -504,7 +511,7 @@ struct SidebarManagementSection: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
-                    .help(L("settings.categories.remove", "从侧边栏移除"))
+                    .leafHelp(L("settings.categories.remove", "从侧边栏移除"))
                     .disabled(preferences.visibleCategories.count <= 1)
                 }
             }
@@ -524,7 +531,7 @@ struct SidebarManagementSection: View {
                             Image(systemName: "plus.circle")
                         }
                         .buttonStyle(.borderless)
-                        .help(L("settings.categories.add", "加入到侧边栏"))
+                        .leafHelp(L("settings.categories.add", "加入到侧边栏"))
                     }
                 }
             }
@@ -556,7 +563,7 @@ struct SidebarManagementSection: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
-                    .help(L("settings.folders.remove", "从列表移除"))
+                    .leafHelp(L("settings.folders.remove", "从列表移除"))
                 }
             }
             if engine.authorizedRoots.isEmpty {
@@ -620,7 +627,7 @@ struct AssociationsSection: View {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
-                        .help(L("settings.assoc.remove", "恢复跟随系统"))
+                        .leafHelp(L("settings.assoc.remove", "恢复跟随系统"))
                     }
                 }
                 Button(role: .destructive) {

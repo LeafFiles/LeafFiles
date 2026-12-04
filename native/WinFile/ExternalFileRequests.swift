@@ -1,7 +1,7 @@
 import AppKit
 
-/// One entry point for Launch Services and Finder Services. Requests arriving
-/// during a cold launch wait for a real browser window, preserving restored tabs.
+/// Open and reveal requests wait for a browser window. Collecting references
+/// from Finder works as soon as macOS registers the Services provider.
 @MainActor
 final class ExternalFileRequests: NSObject {
     static let shared = ExternalFileRequests()
@@ -9,10 +9,15 @@ final class ExternalFileRequests: NSObject {
     private var pending: [(urls: [URL], intent: Intent)] = []
     private weak var browserWindow: NSWindow?
     private weak var manager: TabManager?
+    var collectFiles: ([URL]) -> Void = { FileShelfStore.shared.add($0) }
+
+    private static func distinctFiles(_ urls: [URL]) -> [URL] {
+        var seen = Set<String>()
+        return urls.filter { $0.isFileURL && seen.insert($0.standardizedFileURL.path).inserted }
+    }
 
     func receive(_ urls: [URL], intent: Intent) {
-        var seen = Set<String>()
-        let files = urls.filter { $0.isFileURL && seen.insert($0.standardizedFileURL.path).inserted }
+        let files = Self.distinctFiles(urls)
         guard !files.isEmpty else { return }
         pending.append((files, intent))
         drain()
@@ -74,5 +79,15 @@ final class ExternalFileRequests: NSObject {
             return
         }
         receive(urls, intent: .reveal)
+    }
+
+    @objc(addToLeafFilesShelf:userData:error:)
+    func addToLeafFilesShelf(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = Self.distinctFiles(Self.fileURLs(from: pasteboard))
+        guard !urls.isEmpty else {
+            error.pointee = L("external.noFiles", "未收到可定位的本地文件或文件夹。") as NSString
+            return
+        }
+        collectFiles(urls)
     }
 }

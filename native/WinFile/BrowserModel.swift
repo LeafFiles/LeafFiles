@@ -23,11 +23,12 @@ enum CleanupSection: String, Codable {
 }
 
 enum ViewLayout: String, CaseIterable {
-    case details, icons, cards
+    case details, icons, cards, columns
 
     var title: String {
         switch self {
         case .details: return L("layout.details", "详细信息")
+        case .columns: return L("layout.columns", "分栏")
         case .icons: return L("layout.icons", "大图标")
         case .cards: return L("layout.cards", "卡片")
         }
@@ -36,6 +37,7 @@ enum ViewLayout: String, CaseIterable {
     var symbol: String {
         switch self {
         case .details: return "list.bullet"
+        case .columns: return "rectangle.split.3x1"
         case .icons: return "square.grid.2x2"
         case .cards: return "rectangle.grid.2x2"
         }
@@ -160,7 +162,7 @@ final class BrowserModel: ObservableObject {
     private var deletionCancellation: ScanCancellation?
     private var deletionID = UUID()
     @Published var lastTransferOutcome: FileTransferOutcome?
-    private var fileTransferJob: TransferJob?
+    private(set) var fileTransferJob: TransferJob?
     private var directoryWatcher: DirectoryWatcher?
     private var watchedDirectory: URL?
     private var watchesChanges = false
@@ -178,6 +180,7 @@ final class BrowserModel: ObservableObject {
 
     // 视图选项
     @Published var layoutRaw: String = UserDefaults.standard.string(forKey: "ViewLayout") ?? ViewLayout.details.rawValue
+    @Published private(set) var gridDensity = GridDensity.preferred
     @Published var showHidden: Bool = UserDefaults.standard.bool(forKey: "ShowHiddenFiles") { didSet { UserDefaults.standard.set(showHidden, forKey: "ShowHiddenFiles") } }
     @Published private var sortFieldRaw: String = UserDefaults.standard.string(forKey: "SortField") ?? SortField.name.rawValue
     static let foldersFirstKey = "SortFoldersFirst"
@@ -191,11 +194,30 @@ final class BrowserModel: ObservableObject {
         if let payload = clipboardStore.localPayload, payload.mode == .cut {
             return Set(payload.urls.map { FileItem.canonicalID(for: $0) })
         }
-        if let payload = clipboardStore.androidPayload, payload.isCut { return [FileItem.canonicalID(for: payload.entry.url)] }
+        if let payload = clipboardStore.androidPayload, payload.isCut {
+            return Set(payload.entries.map { FileItem.canonicalID(for: $0.url) })
+        }
         return []
     }
 
-    var canPaste: Bool { !isCategoryView && !isBusy && archiveProgress == nil && fileTransferProgress == nil && transferProgress == nil && deletionProgress == nil && currentDirectory != nil && (clipboard != nil || (isAndroidPath && androidClipboard != nil)) }
+    var canPaste: Bool {
+        guard !isAggregatedView, let currentDirectory else { return false }
+        return canPaste(into: currentDirectory)
+    }
+
+    func canPaste(into directory: URL) -> Bool {
+        guard canMutateFiles else { return false }
+        if AndroidURL.isAndroid(directory) { return clipboard != nil || androidClipboard != nil }
+        return directory.isFileURL && clipboard != nil
+    }
+
+    func pasteTitle(into directory: URL?) -> String {
+        guard let directory else { return L("action.paste", "粘贴") }
+        let folder = directory.lastPathComponent.isEmpty ? "/" : directory.lastPathComponent
+        if AndroidURL.isAndroid(directory), clipboard != nil { return L("transfer.uploadInto", "上传到「%@」", folder) }
+        let moving = AndroidURL.isAndroid(directory) ? androidClipboard?.isCut == true : clipboard?.mode == .cut
+        return moving ? L("transfer.moveInto", "移动到「%@」", folder) : L("transfer.copyInto", "复制到「%@」", folder)
+    }
     var canMutateFiles: Bool {
         !isBusy && directoryReadError == nil && !FileOperationHistory.shared.isBusy && fileTransferProgress == nil && archiveProgress == nil && transferProgress == nil && deletionProgress == nil
             && (!isWeChatAttachmentsView || (!weChatCleanup.isScanning && !weChatCleanup.isCleaning))
@@ -342,8 +364,34 @@ final class BrowserModel: ObservableObject {
     }
 
     var layout: ViewLayout {
-        get { ViewLayout(rawValue: layoutRaw) ?? .details }
+        get {
+            let preferred = ViewLayout(rawValue: layoutRaw) ?? .details
+            return preferred == .columns && !supportsColumns ? .details : preferred
+        }
         set { layoutRaw = newValue.rawValue }
+    }
+
+    /// Keep the visited hierarchy visible. A jump outside it starts at the new parent.
+    static func columnPath(from anchor: URL, to directory: URL) -> [URL] {
+        var path = [directory]
+        var cursor = directory
+        while cursor.path != anchor.path, cursor.path != "/" {
+            let parent = cursor.deletingLastPathComponent()
+            guard parent.path != cursor.path, !parent.path.isEmpty else { break }
+            path.append(parent)
+            cursor = parent
+        }
+        if cursor.path == anchor.path { return path.reversed() }
+        return path.prefix(2).reversed()
+    }
+
+    private var supportsColumns: Bool {
+        guard case .folder(let url) = selection else { return false }
+        return url.isFileURL && !isAggregatedView
+    }
+
+    var availableLayouts: [ViewLayout] {
+        ViewLayout.allCases.filter { $0 != .columns || supportsColumns }
     }
 
     var sortField: SortField {
@@ -735,7 +783,11 @@ final class BrowserModel: ObservableObject {
                    loaded.contains(where: { $0.id == pendingID }) {
                     self.selectedIDs = [pendingID]
                 } else {
-                    self.selectedIDs = self.selectedIDs.filter { id in loaded.contains { $0.id == id } }
+                    let selected = self.selectedIDs
+                    if !selected.isEmpty {
+                        let retained = selected.intersection(loaded.lazy.map(\.id))
+                        if retained.count != selected.count { self.selectedIDs = retained }
+                    }
                     self.pendingSelectionID = nil
                 }
                 self.isBusy = false
@@ -989,7 +1041,7 @@ final class BrowserModel: ObservableObject {
     // MARK: - 安卓文件浏览
 
     /// 载入安卓目录（经 MTP 列目录）
-    func loadAndroidDirectory(_ url: URL) {
+    func loadAndroidDirectory(_ url: URL, completionStatus: String? = nil) {
         beginPageLoad()
         guard let (serial, path) = AndroidURL.split(url) else {
             errorMessage = L("android.error.badURL", "无法解析设备路径：%@", url.absoluteString)
@@ -1032,7 +1084,7 @@ final class BrowserModel: ObservableObject {
                 self.applySort()
                 self.isLoadingAndroid = false
                 self.isBusy = false
-                self.statusMessage = L("status.androidCount", "%d 个项目", entries.count)
+                self.statusMessage = completionStatus ?? L("status.androidCount", "%d 个项目", entries.count)
             case .failure(let error):
                 self.androidEntries = []
                 self.items = []
@@ -1319,12 +1371,12 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    /// 把剪贴板内容粘贴到当前安卓目录
+    /// 把剪贴板内容粘贴到指定的安卓目录，默认使用当前目录
     ///
     /// - 剪贴板是本机文件 → 上传
     /// - 剪贴板是安卓文件 → 设备内复制/移动
-    func pasteIntoAndroid() {
-        guard let directory = currentDirectory,
+    func pasteIntoAndroid(destination: URL? = nil) {
+        guard transferProgress == nil, let directory = destination ?? currentDirectory,
             let (serial, remotePath) = AndroidURL.split(directory)
         else { return }
 
@@ -1336,49 +1388,56 @@ final class BrowserModel: ObservableObject {
         }
 
         // 情况二：安卓文件 → 设备内复制/移动
-        guard let payload = androidClipboard else { return }
-        guard payload.entry.serial == serial else {
+        guard let payload = androidClipboard, let first = payload.entries.first else { return }
+        guard payload.entries.allSatisfy({ $0.serial == serial }) else {
             errorMessage = L("android.crossDevicePaste", "跨设备粘贴请先下载到本机，再上传到目标设备。")
             return
         }
-        let clipboardGeneration = clipboardStore.changeCount
-        let move = payload.isCut
-        transferProgress = AndroidTransferProgress(
-            name: payload.entry.name,
-            direction: .upload)
+        let store = clipboardStore
+        let generation = store.changeCount
+        if payload.isCut, !store.beginAndroidMove(ifGeneration: generation) {
+            statusMessage = L("android.clipboard.moveInProgress", "正在移动这些文件")
+            return
+        }
+        let navigation = navigationID
+        let direction: AndroidTransferDirection = payload.isCut ? .move : .copy
+        transferProgress = AndroidTransferProgress(name: first.name, direction: direction)
         let token = ScanCancellation()
         transferCancellation = token
         transferSerial = serial
         transferTask = Task { [weak self] in
-            let error: Error? = await withCheckedContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let service = AndroidFileService(serial: serial)
-                    do {
-                        if move {
-                            try service.move(payload.entry.path, to: remotePath)
-                        } else {
-                            try service.copy(payload.entry.path, to: remotePath, cancellation: token)
-                        }
-                        continuation.resume(returning: nil)
-                    } catch {
-                        continuation.resume(returning: error)
+            let result = await Task.detached(priority: .userInitiated) { [weak self] in
+                let service = AndroidFileService(serial: serial)
+                return payload.transfer(token: token) { index, entry in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.transferCancellation === token else { return }
+                        let name = "\(index + 1)/\(payload.entries.count) · \(entry.name)"
+                        self.transferProgress = AndroidTransferProgress(name: name, direction: direction)
                     }
+                    if payload.isCut { try service.move(entry.path, to: remotePath) }
+                    else { try service.copy(entry.path, to: remotePath, cancellation: token) }
                 }
-            }
-            guard let self else { return }
+            }.value
+            if payload.isCut { store.finishAndroidMove(completed: result.completed, ifGeneration: generation) }
+            guard let self, self.transferCancellation === token else { return }
             self.transferProgress = nil
             self.transferCancellation = nil
             self.transferSerial = nil
-            if let error {
-                if !token.isCancelled { self.errorMessage = error.localizedDescription }
-                self.statusMessage = L("status.pasteFailed", "粘贴失败")
-            } else {
-                self.statusMessage =
-                    move
-                    ? L("status.moved", "已移动")
-                    : L("status.copied", "已复制")
-                if move { self.clipboardStore.clear(ifGeneration: clipboardGeneration) }
-                if let dir = self.currentDirectory { self.loadAndroidDirectory(dir) }
+            let total = payload.entries.count
+            var summary = payload.isCut
+                ? L("android.clipboard.moved", "已移动 %d/%d 项", result.completed, total)
+                : L("android.clipboard.copied", "已复制 %d/%d 项", result.completed, total)
+            if result.completed < total {
+                if token.isCancelled { summary += L("operation.cancelledSuffix", "（已取消）") }
+                else if let error = result.failure {
+                    let entry = payload.entries[result.completed]
+                    self.errorMessage = "\(summary)\n\(entry.name): \(error.localizedDescription)"
+                }
+            }
+            self.statusMessage = summary
+            if self.navigationID == navigation, let current = self.currentDirectory,
+               AndroidURL.split(current)?.serial == serial, result.completed > 0 {
+                self.loadAndroidDirectory(current, completionStatus: summary)
             }
         }
     }
@@ -1415,8 +1474,18 @@ final class BrowserModel: ObservableObject {
 
     /// 安卓内部的剪贴板（与本机剪贴板分开，避免混淆）
     struct AndroidClipboardPayload {
-        let entry: AndroidEntry
+        let entries: [AndroidEntry]
         let isCut: Bool
+
+        func transfer(token: ScanCancellation, operation: (Int, AndroidEntry) throws -> Void)
+            -> (completed: Int, failure: Error?) {
+            for (index, entry) in entries.enumerated() {
+                if token.isCancelled { return (index, nil) }
+                do { try operation(index, entry) }
+                catch { return (index, error) }
+            }
+            return (entries.count, nil)
+        }
     }
     var androidClipboard: AndroidClipboardPayload? { clipboardStore.androidPayload }
 
@@ -1837,11 +1906,13 @@ final class BrowserModel: ObservableObject {
     }
 
     private var displaySnapshot: FolderDisplay {
-        FolderDisplay(layout: layoutRaw, sort: sortFieldRaw, ascending: sortAscending, foldersFirst: foldersFirst)
+        FolderDisplay(layout: layoutRaw, sort: sortFieldRaw, ascending: sortAscending, foldersFirst: foldersFirst,
+                      density: gridDensity)
     }
 
     func restoreTabDisplay(_ display: FolderDisplay) {
         layoutRaw = ViewLayout(rawValue: display.layout)?.rawValue ?? ViewLayout.details.rawValue
+        gridDensity = display.density ?? .preferred
         sortFieldRaw = SortField(rawValue: display.sort)?.rawValue ?? SortField.name.rawValue
         sortAscending = display.ascending
         foldersFirst = display.foldersFirst
@@ -1902,6 +1973,12 @@ final class BrowserModel: ObservableObject {
         layout = newLayout
         if remembersFolderDisplay { writeFolderDisplay(displaySnapshot) }
         else { UserDefaults.standard.set(layoutRaw, forKey: "ViewLayout") }
+    }
+
+    func setGridDensity(_ density: GridDensity) {
+        gridDensity = density
+        if remembersFolderDisplay { writeFolderDisplay(displaySnapshot) }
+        else { UserDefaults.standard.set(density.rawValue, forKey: GridDensity.defaultsKey) }
     }
 
     func setCategoryFilter(_ category: FileCategory?) {
@@ -2111,6 +2188,16 @@ final class BrowserModel: ObservableObject {
         } else { for item in selectedItems { activate(item) } }
     }
 
+    func showFinderInfo(for items: [FileItem]) {
+        guard !items.isEmpty, items.allSatisfy({ $0.url.isFileURL }) else { return }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setPropertyList(items.map { $0.url.path }, forType: .init("NSFilenamesPboardType"))
+        if !NSPerformService("Finder/Show Info", board) {
+            errorMessage = L("finder.info.failed", "无法打开访达简介。")
+        }
+    }
+
     func revealSelection() {
         // 安卓条目在访达里没有对应位置，只能提示（或定位到本机下载目录）
         if isAndroidPath {
@@ -2122,32 +2209,28 @@ final class BrowserModel: ObservableObject {
     }
 
     func copySelectionToClipboard() {
+        if isAndroidPath { writeAndroidSelection(isCut: false); return }
         let urls = selectedItems.map(\.url)
         guard !urls.isEmpty else { return }
-        // 安卓条目无法写入系统剪贴板（不是本地文件），单独记录
-        if isAndroidPath {
-            if let entry = selectedAndroidEntries.first {
-                clipboardStore.writeAndroid(AndroidClipboardPayload(entry: entry, isCut: false))
-                statusMessage = L("clipboard.copied", "已复制")
-            }
-            return
-        }
         clipboardStore.write(ClipboardPayload(mode: .copy, urls: urls))
         statusMessage = String(format: WLocalizedString("status.copied", comment: "已复制到剪贴板"), urls.count)
     }
 
     func cutSelectionToClipboard() {
+        if isAndroidPath { writeAndroidSelection(isCut: true); return }
         let urls = selectedItems.map(\.url)
         guard !urls.isEmpty else { return }
-        if isAndroidPath {
-            if let entry = selectedAndroidEntries.first {
-                clipboardStore.writeAndroid(AndroidClipboardPayload(entry: entry, isCut: true))
-                statusMessage = L("clipboard.cut", "已剪切")
-            }
-            return
-        }
         clipboardStore.write(ClipboardPayload(mode: .cut, urls: urls))
         statusMessage = String(format: WLocalizedString("status.cut", comment: "已剪切到剪贴板"), urls.count)
+    }
+
+    private func writeAndroidSelection(isCut: Bool) {
+        let entries = selectedAndroidEntries
+        guard !entries.isEmpty else { return }
+        clipboardStore.writeAndroid(AndroidClipboardPayload(entries: entries, isCut: isCut))
+        statusMessage = isCut
+            ? L("status.cut", "已剪切 %d 项到剪贴板", entries.count)
+            : L("status.copied", "已复制 %d 项到剪贴板", entries.count)
     }
 
     /// 复制选中的文件路径文本到剪贴板
@@ -2170,13 +2253,17 @@ final class BrowserModel: ObservableObject {
     }
 
     func paste() {
+        guard !isAggregatedView, let currentDirectory else { return }
+        paste(into: currentDirectory)
+    }
+
+    func paste(into directory: URL) {
         guard canMutateFiles else { return }
-        // 目标是安卓目录时走 MTP（上传或设备内复制/移动）
-        if isAndroidPath {
-            pasteIntoAndroid()
+        if AndroidURL.isAndroid(directory) {
+            pasteIntoAndroid(destination: directory)
             return
         }
-        guard let directory = currentDirectory else { return }
+        guard directory.isFileURL else { return }
         guard let clipboard else {
             statusMessage = L("operation.pasteNoFiles", "剪贴板中没有可用文件；跨设备复制时，请确认文件已传输到本机。")
             return
@@ -2187,7 +2274,7 @@ final class BrowserModel: ObservableObject {
 
     /// Finder's Option-Command-V moves items previously copied in Finder or LeafFiles.
     var canMoveClipboardHere: Bool {
-        canMutateFiles && !isCategoryView && !isAndroidPath && currentDirectory?.isFileURL == true
+        canMutateFiles && !isAggregatedView && !isAndroidPath && currentDirectory?.isFileURL == true
             && !(clipboard?.urls.isEmpty ?? true)
     }
 
@@ -2208,10 +2295,43 @@ final class BrowserModel: ObservableObject {
         startFileTransfer(urls.filter(\.isFileURL), to: directory, mode: .copy)
     }
 
-    func transferShelfEntries(_ entries: [FileShelfEntry], to directory: URL, mode: FSEngine.TransferMode) {
-        guard directory.isFileURL, isFileShelfView || (currentDirectory == directory && !isAggregatedView) else { return }
-        startFileTransfer(entries.map(\.url), to: directory, mode: mode, shelfEntries: entries)
+    /// Both panes must currently represent file-system directories. Virtual pages can retain
+    /// their previous directory for navigation; it must never become a transfer destination.
+    var transferDirectory: URL? {
+        guard case .folder = selection, !isAggregatedView, let directory = currentDirectory,
+              directory.isFileURL, directoryReadError == nil else { return nil }
+        return directory
     }
+
+    func canTransferSelection(to other: BrowserModel) -> Bool {
+        guard canMutateFiles, other.canMutateFiles, !selectedIDs.isEmpty,
+              let source = transferDirectory, let target = other.transferDirectory else { return false }
+        return source.standardizedFileURL.path != target.standardizedFileURL.path
+    }
+
+    func transferSelection(to other: BrowserModel, mode: FSEngine.TransferMode) {
+        guard canTransferSelection(to: other), let target = other.transferDirectory else { return }
+        startFileTransfer(selectedItems.map(\.url), to: target, mode: mode)
+    }
+
+    func chooseMoveDestination(for items: [FileItem]) {
+        guard canMutateFiles, !items.isEmpty, items.allSatisfy({ $0.url.isFileURL }) else { return }
+        let urls = items.map(\.url)
+        let title = items.count == 1 ? L("transfer.chooseMoveOne", "移动「%@」", items[0].name)
+            : L("transfer.chooseMoveMany", "移动 %d 个项目", items.count)
+        folderPickerRequest = FolderPickerRequest(title: title, initialDirectory: urls[0].deletingLastPathComponent(),
+            actionTitle: L("action.moveHere", "将项目移到此处")) { [weak self] directory in
+            self?.startFileTransfer(urls, to: directory, mode: .move)
+        }
+    }
+
+    @discardableResult
+    func transferShelfEntries(_ entries: [FileShelfEntry], to directory: URL, mode: FSEngine.TransferMode) -> String? {
+        guard let target = WorkflowDirectory(directory) else { return ShelfDestinationUnavailable(path: directory.path).localizedDescription }
+        return FileShelfDestinations.send(entries, to: target, mode: mode, model: self)
+    }
+
+    func observeShelfTransfer(_ request: LocalFileTransfer) { observeTransfer(.files(request)) }
 
     func dropFiles(_ urls: [URL], from current: URL, to destination: URL, failed: Int = 0) {
         guard failed == 0 else {
@@ -2238,10 +2358,9 @@ final class BrowserModel: ObservableObject {
     }
 
     private func startFileTransfer(_ urls: [URL], to directory: URL, mode: FSEngine.TransferMode,
-                                   clipboardGeneration: Int? = nil, shelfEntries: [FileShelfEntry]? = nil) {
+                                   clipboardGeneration: Int? = nil) {
         guard canMutateFiles, !urls.isEmpty else { return }
-        let request = LocalFileTransfer(urls: urls, destination: directory, mode: mode, shelf: shelfEntries,
-                                        clipboardGeneration: clipboardGeneration)
+        let request = LocalFileTransfer(urls: urls, destination: directory, mode: mode, clipboardGeneration: clipboardGeneration)
         observeTransfer(.files(request))
     }
 

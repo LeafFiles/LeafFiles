@@ -11,6 +11,7 @@ struct FileTransferProgress {
 }
 struct FileTransferOutcome {
     var completed: [URL] = []
+    var alreadyAtDestination = 0
     /// UU Remote completes the actual transfer independently after receiving its marker.
     var conflicts: [String] = []
     var createdParents: [String: ComparisonStamp] = [:]
@@ -25,11 +26,18 @@ struct FileTransferOutcome {
     var jobID: UUID?
 
     var summary: String {
-        let finished = L("operation.finished", "已完成 %d 项，失败 %d 项%@", completed.count,
-                         failures.count, cancelled ? L("operation.cancelledSuffix", "（已取消）") : "")
-        if !conflicts.isEmpty { return finished + " · " + L("compare.conflictsCount", "%d 项冲突", conflicts.count) }
-        guard delegatedRemoteTransfers > 0 else { return finished }
-        return finished + " · " + L("operation.uuRemotePending", "已交由 UU 远程接收，请在 UU 远程中查看传输结果")
+        guard destination != nil else {
+            return L("operation.finished", "已完成 %d 项，失败 %d 项%@", completed.count,
+                     failures.count, cancelled ? L("operation.cancelledSuffix", "（已取消）") : "")
+        }
+        var parts = [isMoving ? L("transfer.movedCount", "已移动 %d 项", completed.count)
+                              : L("transfer.copiedCount", "已复制 %d 项", completed.count)]
+        if alreadyAtDestination > 0 { parts.append(L("transfer.alreadyThere", "%d 项已在目标文件夹", alreadyAtDestination)) }
+        if !failures.isEmpty { parts.append(L("transfer.failedCount", "%d 项失败", failures.count)) }
+        if !conflicts.isEmpty { parts.append(L("compare.conflictsCount", "%d 项冲突", conflicts.count)) }
+        if cancelled { parts.append(L("transfer.wasCancelled", "已取消")) }
+        if delegatedRemoteTransfers > 0 { parts.append(L("operation.uuRemotePending", "已交由 UU 远程接收，请在 UU 远程中查看传输结果")) }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -145,6 +153,7 @@ enum FileTransferService {
 
     static func transfer(_ items: [FileItem], to directory: URL, mode: FSEngine.TransferMode,
                          token: ScanCancellation, uuClipboardDirectory: URL = uuRemoteClipboardDirectory,
+                         shelfDestination: WorkflowDirectory? = nil,
                          checkSource: (FileItem) -> Bool = { _ in true },
                          onProgress: @escaping (FileTransferProgress) -> Void) -> FileTransferOutcome {
         var outcome = FileTransferOutcome(destination: directory, isMoving: mode == .move)
@@ -168,6 +177,7 @@ enum FileTransferService {
             progress.currentName = item.name
             onProgress(progress)
             do {
+                if let shelfDestination, !shelfDestination.available { throw ShelfDestinationUnavailable(path: shelfDestination.path) }
                 guard checkSource(item) else { throw FSError.notFound(item.url) }
                 if isUURemoteMarker(item, clipboardDirectory: uuClipboardDirectory) {
                     guard mode == .copy else { throw TransferError.uuRemoteMove }
@@ -183,9 +193,8 @@ enum FileTransferService {
                 let destinationPath = directory.standardizedFileURL.resolvingSymlinksInPath().path
                 let sourcePath = item.url.standardizedFileURL.resolvingSymlinksInPath().path
                 if item.isDirectory && !item.isSymlink && (destinationPath == sourcePath || destinationPath.hasPrefix(sourcePath + "/")) { throw FSError.recursiveTransfer(item.name) }
-                var target = FSEngine.uniqueURL(in: directory, name: item.name, isDirectory: item.isDirectory)
                 if mode == .move, item.url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path == destinationPath {
-                    target = item.url
+                    outcome.alreadyAtDestination += 1
                 } else if mode == .copy {
                     let staging = directory.appendingPathComponent(".WinFile-transfer-\(UUID().uuidString)")
                     try fm.createDirectory(at: staging, withIntermediateDirectories: false,
@@ -203,17 +212,22 @@ enum FileTransferService {
                         }
                     }
                     if token.isCancelled { outcome.cancelled = true; break }
-                    target = FSEngine.uniqueURL(in: directory, name: item.name, isDirectory: item.isDirectory)
+                    if let shelfDestination, !shelfDestination.available { throw ShelfDestinationUnavailable(path: shelfDestination.path) }
+                    let target = FSEngine.uniqueURL(in: directory, name: item.name, isDirectory: item.isDirectory)
                     try fm.moveItem(at: temporary, to: target)
+                    outcome.completed.append(target)
                 } else {
+                    let target = FSEngine.uniqueURL(in: directory, name: item.name, isDirectory: item.isDirectory)
                     try fm.moveItem(at: item.url, to: target)
                     if let record = FileMoveRecord(original: item.url, current: target) { outcome.moves.append(record) }
+                    outcome.completed.append(target)
                 }
-                outcome.completed.append(target); finished.insert(item.id)
+                finished.insert(item.id)
                 progress.completed += 1; progress.completedBytes += sizes[item.id] ?? 0
                 onProgress(progress)
             } catch {
                 if token.isCancelled { outcome.cancelled = true; break }
+                if error is ShelfDestinationUnavailable { outcome.failures.append(error.localizedDescription); break }
                 outcome.failures.append("\(item.name): \(error.localizedDescription)")
             }
         }
