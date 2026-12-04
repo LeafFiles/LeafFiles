@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7f0">
   <title>LeafFiles — 让 Mac 文件管理更顺手</title>
-  <meta name="description" content="LeafFiles v{{VERSION}}：可免费办公的原生 macOS 文件管理器，支持文件中转区、正文搜索、卡片视图、压缩包预览及安卓文件管理。">
+  <meta name="description" content="LeafFiles v{{VERSION}} 原生 macOS 文件管理器。通过分栏浏览目录，在分屏中核对传输目标，也可从访达把文件加入中转区。">
   <meta property="og:type" content="website">
   <meta property="og:title" content="LeafFiles — 文件归位，一切顺手。">
-  <meta property="og:description" content="LeafFiles：在 Mac 上暂存文件、搜索正文，或用更大的卡片浏览照片和 PDF。">
+  <meta property="og:description" content="在 LeafFiles {{VERSION}} 中按层级浏览文件夹，并排整理两个目录，或从访达收集一组待交付的文件。">
   <meta property="og:url" content="https://leaffiles.github.io/LeafFiles/">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:image" content="https://leaffiles.github.io/LeafFiles/assets/view-cards.png">
+  <meta property="og:image" content="https://leaffiles.github.io/LeafFiles/assets/home-300.png">
   <link rel="canonical" href="https://leaffiles.github.io/LeafFiles/">
   <link rel="alternate" hreflang="zh-CN" href="https://leaffiles.github.io/LeafFiles/">
   <link rel="alternate" hreflang="en" href="https://leaffiles.github.io/LeafFiles/en/">
@@ -61,9 +61,9 @@
       </div>
       <div class="hero-visual">
         <div class="orbit-label"><span class="tiny-sparkle" aria-hidden="true">✳</span> 给文件一个井井有条的家</div>
-        <button class="screenshot-button hero-window" data-image="./assets/view-cards.png" data-caption="LeafFiles 2.8.0 卡片视图 · 示例文件" aria-label="放大查看 LeafFiles 主界面截图">
+        <button class="screenshot-button hero-window" data-image="./assets/home-300.png" data-caption="LeafFiles {{VERSION}} 主页 · 示例文件" aria-label="放大查看 LeafFiles 主界面截图">
           <span class="window-top" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span><span>LeafFiles</span><span class="window-symbol">⌘</span></span>
-          <img class="hero-shot" src="./assets/view-cards.png" alt="LeafFiles 卡片视图中的照片和 PDF 封面，侧栏显示文件中转区" width="2360" height="1496" fetchpriority="high">
+          <img class="hero-shot" src="./assets/home-300.png" alt="LeafFiles 主页中的快速访问目录和最近使用的示例文件" width="2360" height="1496" fetchpriority="high">
           <span class="enlarge-hint">↗ 查看界面</span>
         </button>
         <div class="floating-note"><span class="note-icon"><svg class="icon"><use href="#check"/></svg></span><div><strong>文件管理，回到熟悉的节奏。</strong><span>原生 SwiftUI · 专为 macOS</span></div></div>
@@ -74,23 +74,32 @@
     <div class="intro-strip wrap"><span>少一点来回折腾，<br>多一点得心应手。</span><p><svg class="icon"><use href="#tabs"/></svg> 多页签，自由切换</p><p><svg class="icon"><use href="#folder"/></svg> 文件分类，一眼找到</p><p><svg class="icon"><use href="#globe"/></svg> 中文 / English</p></div>
 
     <section class="release-section section-space wrap" id="whats-new" aria-labelledby="release-title">
-      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">哪些软件占了空间？</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
+      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">分栏浏览，分屏整理。</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
       <p class="release-status">正式版 v{{VERSION}} · Apple 芯片与 Intel 通用安装包</p>
       <aside class="maintenance-note" aria-labelledby="maintenance-title">
-        <p class="maintenance-label">2026.12.02 · 正式发布</p>
-        <h3 id="maintenance-title">进入软件清理，自动分析当前 Mac</h3>
-        <p>按软件查看数据目录、占用和下载来源。来源不明确的下载会单独计数，再次进入会识别新装或卸载的软件。</p>
-        <p class="maintenance-progress">可通过终端命令安装，或在应用内检查更新。</p>
+        <p class="maintenance-label">2026.12.04 · 正式发布</p>
+        <h3 id="maintenance-title">沿着文件夹层级浏览</h3>
+        <p>在文件夹中选择「视图方式 → 分栏」，就能同时看到上级目录和当前目录。选中子文件夹，下一栏会显示它的内容。</p>
+        <p>在访达选中文件，通过「服务 → 加入 LeafFiles 文件中转区」暂存，再按项目分组。复制或移动时可直接选择最近五个成功使用的目标目录。</p>
+        <p class="maintenance-progress">已安装 LeafFiles？打开屏幕顶部的 LeafFiles 菜单，选择「检查更新…」。首次安装可使用本页的终端命令。</p>
         <div class="maintenance-links"><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/releases/tag/v{{VERSION}}">查看 v{{VERSION}} 更新 <span aria-hidden="true">↗</span></a><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues">反馈问题 <span aria-hidden="true">↗</span></a></div>
       </aside>
       <div class="release-grid">
         <article class="release-card release-card-preview">
-          <h3>文件中转区</h3>
-          <p>来自不同目录的文件可以放到一起。看缩略图核对内容，悬停查看按钮名称，再一起复制、移动或分享。</p>
-          <button class="screenshot-button release-preview" data-image="./assets/file-shelf-management.png" data-caption="中转区管理页面中的示例文件及其所在位置" aria-label="放大查看文件中转区截图"><img src="./assets/file-shelf-management.png" width="2240" height="1236" alt="中转区管理页面中的示例文件及其所在位置" loading="lazy"></button>
+          <h3>并排整理两个目录</h3>
+          <p>打开两个标签页并分屏。选中文件后，先在底部核对数量、传输方向和目标路径，再复制或移动。</p>
+          <button class="screenshot-button release-preview" data-image="./assets/split-300.png" data-caption="左右分屏中的两个示例目录" aria-label="放大查看左右分屏截图"><img src="./assets/split-300.png" alt="左右分屏中的两个示例目录" loading="lazy"></button>
         </article>
-        <article class="release-card release-card-preview"><h3>QQ 接收文件</h3><p>按来源找到存在系统下载目录里的文件，也可选择 QQ 的自定义接收目录。</p><button class="screenshot-button release-preview" data-image="./assets/qq-received-290.png" data-caption="QQ 接收文件 · 示例数据" aria-label="QQ 接收文件 · 示例数据"><img src="./assets/qq-received-290.png" alt="QQ 接收文件 · 示例数据" loading="lazy"></button></article>
-        <article class="release-card release-card-preview"><h3>压缩包浏览</h3><p>在列表与图标间切换，按类型浏览包内文件，只提取需要的项目。</p><button class="screenshot-button release-preview" data-image="./assets/archive-grid-290.png" data-caption="压缩包图标视图 · 示例数据" aria-label="压缩包图标视图 · 示例数据"><img src="./assets/archive-grid-290.png" alt="压缩包图标视图 · 示例数据" loading="lazy"></button></article>
+        <article class="release-card release-card-preview">
+          <h3>调整侧栏顺序</h3>
+          <p>拖动分组标题右侧的三横线。蓝色插入线会标出松手后的位置，点击标题箭头可收起整组。</p>
+          <button class="screenshot-button release-preview sidebar-placement" data-image="./assets/sidebar-drop-300.png" data-caption="侧栏中标出分组放置位置的蓝色插入线" aria-label="放大查看侧栏分组排序"><img src="./assets/sidebar-drop-300.png" alt="侧栏中标出分组放置位置的蓝色插入线" loading="lazy"></button>
+        </article>
+        <article class="release-card release-card-preview">
+          <h3>调整文件预览大小</h3>
+          <p>大图标和卡片各有三档预览大小。浏览照片或 PDF 时可放大缩略图，并为当前文件夹记住显示方式。</p>
+          <button class="screenshot-button release-preview" data-image="./assets/cards-300.png" data-caption="深色卡片视图中的行星图像与所选文件的详细信息" aria-label="放大查看深色卡片视图"><img src="./assets/cards-300.png" alt="深色卡片视图中的行星图像与所选文件的详细信息" loading="lazy"></button>
+        </article>
       </div>
       <p class="release-credit">感谢近期反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/10">@proxy-kyo</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">@Jhony-2026-1027</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">@yakerw</a></p>
     </section>
@@ -172,7 +181,7 @@
       <details><summary>以后怎样更新？<span aria-hidden="true">+</span></summary><p>从 v1.2.0 起，LeafFiles 支持启动时检查更新。你可以安装、跳过某个版本或下次再说；也可以在应用中手动检查。更新包与更新源经过 Ed25519 签名校验。更早版本可使用本页顶部的终端安装命令升级。</p></details>
     </div></section>
 
-    <section class="download-section wrap" id="download" aria-labelledby="download-title"><span class="download-decoration" aria-hidden="true">✳</span><img src="./assets/app-icon.png" alt="" width="76" height="76" loading="lazy"><p class="eyebrow">一个窗口，让文件回到秩序。</p><h2 id="download-title">下一次整理文件，<br>试试顺手的方式。</h2><a class="button primary" href="#quick-install"><svg class="icon"><use href="#terminal-icon"/></svg> 通过终端安装 LeafFiles <span class="button-version">v{{DOWNLOAD_VERSION}}</span></a><p class="system-note">macOS {{MIN_MACOS}}+ · Apple 芯片与 Intel</p><p class="install-note"><a href="#quick-install">使用一键安装命令 ↑</a><a href="https://github.com/LeafFiles/LeafFiles/releases/latest">更新记录 ↗</a></p></section>
+    <section class="download-section wrap" id="download" aria-labelledby="download-title"><span class="download-decoration" aria-hidden="true">✳</span><img src="./assets/app-icon.png" alt="" width="76" height="76" loading="lazy"><p class="eyebrow">一个窗口，让文件回到秩序。</p><h2 id="download-title">下一次整理文件，<br>试试顺手的方式。</h2><a class="button primary" href="#quick-install"><svg class="icon"><use href="#terminal-icon"/></svg> 通过终端安装 LeafFiles <span class="button-version">v{{DOWNLOAD_VERSION}}</span></a><p class="system-note">macOS {{MIN_MACOS}}+ · Apple 芯片与 Intel</p><p class="install-note"><a href="#quick-install">使用一键安装命令 ↑</a><a href="https://github.com/LeafFiles/LeafFiles/releases/tag/v{{VERSION}}">更新记录 ↗</a></p></section>
   </main>
 
   <footer class="site-footer wrap"><a class="brand" href="#"><img src="./assets/app-icon.png" width="32" height="32" alt=""><span>LeafFiles<span class="brand-dot">.</span></span></a><p>熟悉的操作，清爽的文件日常。</p><div><a href="#thanks">贡献者致谢</a><a href="https://github.com/LeafFiles/LeafFiles">GitHub ↗</a><a href="https://github.com/LeafFiles/LeafFiles/blob/main/README.en.md" lang="en">English docs ↗</a><a href="https://github.com/LeafFiles/LeafFiles/blob/main/LICENSE">软件许可</a></div></footer>

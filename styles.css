@@ -2159,6 +2159,12 @@ details a {
   object-fit: contain;
 }
 
+/* The full sidebar remains available in the image dialog. */
+.release-card-preview .sidebar-placement img {
+  object-fit: cover;
+  object-position: center 53%;
+}
+
 /* Community acknowledgments: the same restrained green palette as the product. */
 .menu-language-demo { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0; }
 .menu-language-demo span { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 12px; }
