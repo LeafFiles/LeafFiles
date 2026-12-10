@@ -55,7 +55,13 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.1
+## What’s new in v3.0.2
+
+This release fixes a startup hang that could occur when restoring multiple tabs. Set up the Codex custom file handler to reveal local files in LeafFiles by path from the file link’s **Open with** menu, regardless of extension.
+
+[Full v3.0.2 release notes](docs/releases/v3.0.2.md#english) · [Codex file handler setup](#reveal-local-files-from-codex)
+
+### v3.0.1
 
 View up to four tabs in a split layout, with a tab bar that wraps in narrower windows. Eject a mounted DMG from its drive card or the sidebar. You can opt in to handling supported “Show in Finder” requests under **Settings → Default Applications → System Integration**. This release also fixes a crash when closing a Quick Look preview.
 
@@ -412,6 +418,18 @@ The first build downloads and verifies the pinned Sparkle SDK, then embeds the u
 LeafFiles checks GitHub’s latest stable release on each launch. The native update window offers Install Update, Skip This Version and Remind Me Later. After downloading and verifying the update, confirm installation and relaunch; active file operations finish before restarting. Disable launch checks in General settings or check manually from the app menu or Settings → About.
 
 Users on v1.1.0 or earlier must upgrade to v1.2.0 (or later) manually once. See the [update and release workflow](docs/automatic-updates.md) and [v1.2.0 release notes](docs/releases/v1.2.0.md) for signing and release assets.
+
+### Reveal local files from Codex
+
+LeafFiles 3.0.2 and later accept an absolute local path. Add this entry to `~/.codex/config.toml` and restart the Codex desktop app. Choose **Reveal in LeafFiles** from the file link's **Open with** menu. LeafFiles selects files and app bundles in their parent folder and opens ordinary folders.
+
+```toml
+[desktop.custom_file_handlers.leaffiles_reveal]
+label = "Reveal in LeafFiles"
+icon = "/Applications/LeafFiles.app/Contents/Resources/AppIcon.icns"
+command = "/Applications/LeafFiles.app/Contents/MacOS/WinFile"
+args = ["--reveal"]
+```
 
 ### Android setup
 

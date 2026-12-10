@@ -9,6 +9,13 @@ enum LeafFilesEntryPoint {
         if arguments.first == "--install-icon-variant" {
             exit(AppIconInstaller.installPreparedVariant(arguments.dropFirst()) ? 0 : 1)
         }
+        if arguments.first == "--reveal" {
+            guard arguments.count == 2, let path = arguments.last else {
+                fputs("Usage: WinFile --reveal /absolute/path\n", stderr)
+                exit(2)
+            }
+            exit(ExternalFileRequests.launchReveal(at: path) ? 0 : 1)
+        }
         WinFileApp.main()
     }
 }
@@ -22,6 +29,8 @@ struct WinFileApp: App {
     var body: some Scene {
         WindowGroup(for: UUID.self) { $windowID in
             MainView(engine: engine, existingManager: BrowserWindowCommands.shared.detachedManager(for: windowID))
+                .handlesExternalEvents(preferring: [], allowing: ["leaffiles://reveal"])
+                .onOpenURL { ExternalFileRequests.shared.receiveOpenEvents([$0]) }
                 .environment(\.locale, localization.locale)
                 .frame(minWidth: 860, minHeight: 520)
         }
@@ -109,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        ExternalFileRequests.shared.receive(urls, intent: .open)
+        ExternalFileRequests.shared.receiveOpenEvents(urls)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

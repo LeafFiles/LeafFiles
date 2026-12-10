@@ -181,7 +181,7 @@ final class BrowserModel: ObservableObject {
     // 视图选项
     @Published var layoutRaw: String = UserDefaults.standard.string(forKey: "ViewLayout") ?? ViewLayout.details.rawValue
     @Published private(set) var gridDensity = GridDensity.preferred
-    @Published var showHidden: Bool = UserDefaults.standard.bool(forKey: "ShowHiddenFiles") { didSet { UserDefaults.standard.set(showHidden, forKey: "ShowHiddenFiles") } }
+    @Published var showHidden = UserDefaults.standard.bool(forKey: "ShowHiddenFiles")
     @Published private var sortFieldRaw: String = UserDefaults.standard.string(forKey: "SortField") ?? SortField.name.rawValue
     static let foldersFirstKey = "SortFoldersFirst"
     @Published var foldersFirst = (UserDefaults.standard.object(forKey: BrowserModel.foldersFirstKey) as? Bool) ?? true
@@ -1896,6 +1896,7 @@ final class BrowserModel: ObservableObject {
 
     func toggleHiddenFiles() {
         showHidden.toggle()
+        UserDefaults.standard.set(showHidden, forKey: "ShowHiddenFiles")
         reload()
     }
 

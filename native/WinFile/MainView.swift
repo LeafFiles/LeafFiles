@@ -10,8 +10,9 @@ struct MainView: View {
     /// 自动化渲染（截图/测试）时置为 true，跳过 onAppear 的自动导航，避免覆盖预设状态
     var skipAutoNavigation: Bool = false
     private var initialSplit: Bool = false
-    /// 页签管理（一个窗口内可开多个页签）
-    @StateObject private var tabManager: TabManager
+    /// A window keeps its manager and reader together for the lifetime of the view.
+    @StateObject private var reader: ActiveTabReader
+    private var tabManager: TabManager { reader.manager }
     @AppStorage("Layout.ShowSidebar") private var showSidebar = true
     @AppStorage("Layout.ShowInspector") private var showInspector = true
     @AppStorage(PaneLayout.sidebarKey) private var sidebarWidth = 216.0
@@ -44,15 +45,11 @@ struct MainView: View {
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
             return URL(fileURLWithPath: path)
         }
-        let manager = existingManager ?? TabManager(engine: engine, startDirectory: start,
+        _reader = StateObject(wrappedValue: ActiveTabReader(
+            manager: existingManager ?? TabManager(engine: engine, startDirectory: start,
                                                    restoreSession: !skipAutoNavigation && !isSelfTest)
-        _tabManager = StateObject(wrappedValue: manager)
-        _reader = StateObject(wrappedValue: ActiveTabReader(manager: manager))
+        ))
     }
-
-    /// 当前页签读取器：界面所有位置都通过它取模型，
-    /// 保证观察到的实例与 TabManager 正在使用的实例始终一致。
-    @StateObject private var reader: ActiveTabReader
 
     /// 当前活动页签与模型
     private var activeTab: WinFileTab { reader.tab }

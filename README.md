@@ -56,7 +56,13 @@ LeafFiles 将这些操作集中在一个原生 macOS 界面中，文件扫描与
 
 LeafFiles 会继续围绕文件浏览、整理和管理打磨体验，后续以界面优化、性能提升和问题修复为主。使用中遇到问题，欢迎反馈。[反馈问题](https://github.com/LeafFiles/LeafFiles/issues)
 
-## 本次更新 · v3.0.1
+## 本次更新 · v3.0.2
+
+本版修复了恢复多个页签时可能出现的启动无响应。配置 Codex 的自定义文件处理器后，可以从文件链接的「打开方式」按完整路径在 LeafFiles 中定位文件，无需按扩展名设置关联。
+
+[v3.0.2 完整更新说明](docs/releases/v3.0.2.md) · [Codex 定位配置](#从-codex-定位本机文件)
+
+### v3.0.1 更新
 
 可将两个至四个标签页放在同一窗口分屏浏览，窄窗口中的标签栏会自动换行。「此电脑」和侧栏均可直接弹出 DMG。「设置 → 默认打开方式 → 系统集成」可用 LeafFiles 处理支持的「在访达中显示」请求。本版也修复了关闭 Quick Look 预览时可能发生的崩溃。
 
@@ -429,6 +435,18 @@ cd LeafFiles
 默认每次启动检查 GitHub 最新稳定版，发现更新时显示原生弹窗，可选择「安装更新」「跳过这个版本」或「稍后提醒我」。下载和验证后确认安装并重启；正在进行的文件任务结束后再重启。设置中可关闭启动检查，菜单和「设置 → 关于」可手动检查。
 
 v1.1.0 及更早版本需先手动升级到 v1.2.0 一次。维护者的密钥与五项发行文件要求见[自动更新与发布流程](docs/automatic-updates.md)，[v1.2.0 更新说明](docs/releases/v1.2.0.md)。
+
+### 从 Codex 定位本机文件
+
+LeafFiles 3.0.2 起可以接收绝对路径。将以下配置加入 `~/.codex/config.toml`，重新启动 Codex 桌面端，在文件链接的「打开方式」中选择「在 LeafFiles 中定位」。文件和应用包会在所属目录中被选中，普通文件夹会直接打开。
+
+```toml
+[desktop.custom_file_handlers.leaffiles_reveal]
+label = "在 LeafFiles 中定位"
+icon = "/Applications/LeafFiles.app/Contents/Resources/AppIcon.icns"
+command = "/Applications/LeafFiles.app/Contents/MacOS/WinFile"
+args = ["--reveal"]
+```
 
 ### 安卓功能准备
 

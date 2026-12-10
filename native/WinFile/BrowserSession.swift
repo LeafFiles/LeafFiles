@@ -61,7 +61,7 @@ struct SavedBrowserTab: Codable {
     }
 
     @MainActor func apply(to model: BrowserModel) {
-        model.showHidden = hidden ?? model.showHidden
+        if let hidden { model.showHidden = hidden }
         model.restoreTabDisplay(underlyingDisplay ?? FolderDisplay(layout: layout, sort: sort, ascending: ascending,
                                                                    foldersFirst: foldersFirst ?? model.foldersFirst,
                                                                    density: density))

@@ -2488,6 +2488,27 @@ enum NativeTestSuite {
         check("定位保留待选文件", manager.activeModel.pendingSelectionID == FileItem.canonicalID(for: archive))
         ExternalFileRequests.apply([text], intent: .open, to: manager)
         check("外部普通文件只定位防止默认应用循环", manager.activeModel.archivePreviewRequest == nil && manager.activeModel.currentDirectory == folder)
+        let executable = folder.appendingPathComponent("Windows 中文 & #%.exe")
+        let deb = folder.appendingPathComponent("sample.deb")
+        let package = folder.appendingPathComponent("Sample.app", isDirectory: true)
+        try Data().write(to: executable)
+        try Data().write(to: deb)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        for target in [executable, deb, package] {
+            guard let link = ExternalFileRequests.revealLink(for: target.path) else { throw CocoaError(.fileReadInvalidFileName) }
+            let decoded = ExternalFileRequests.fileURL(fromRevealLink: link)
+            check("定位链接完整传递路径：\(target.pathExtension)", decoded?.path == target.path)
+            let id = FileItem.canonicalID(for: target)
+            if let decoded { ExternalFileRequests.apply([decoded], intent: .reveal, to: manager) }
+            waitFor { manager.activeModel.selectedIDs.contains(id) }
+            check("定位选中对象且不打开预览：\(target.pathExtension)",
+                  manager.activeModel.currentDirectory == folder && manager.activeModel.selectedIDs == [id] &&
+                  manager.activeModel.archivePreviewRequest == nil)
+        }
+        check("定位链接只接受绝对本机路径",
+              ExternalFileRequests.revealLink(for: "relative/file.exe") == nil &&
+              ExternalFileRequests.fileURL(fromRevealLink: URL(string: "leaffiles://reveal?path=https://example.com/file")!) == nil &&
+              ExternalFileRequests.fileURL(fromRevealLink: URL(string: "leaffiles://reveal?path=/tmp/a&path=/tmp/b")!) == nil)
         ExternalFileRequests.apply([folder], intent: .reveal, to: manager)
         check("外部文件夹直接进入目录", manager.activeModel.currentDirectory == folder)
         let count = manager.count
@@ -3487,6 +3508,12 @@ enum NativeTestSuite {
         check("会话保存页签与活动索引", loaded?.tabs.count == 2 && loaded?.activeIndex == 1)
         let restored = TabManager(engine: engine, startDirectory: nil, restoreSession: true, sessionStore: sessionStore)
         check("会话恢复活动目录", restored.count == 2 && restored.activeModel.currentDirectory?.path == target.path)
+        let globalHidden = UserDefaults.standard.bool(forKey: "ShowHiddenFiles")
+        var tabWithHiddenPreference = loaded!.tabs[1]
+        tabWithHiddenPreference.hidden = !globalHidden
+        tabWithHiddenPreference.apply(to: restored.activeModel)
+        check("页签恢复隐藏文件设置且不改写全局默认值",
+              restored.activeModel.showHidden != globalHidden && UserDefaults.standard.bool(forKey: "ShowHiddenFiles") == globalHidden)
         spinUntil { !manager.activeModel.isBusy && !restored.activeModel.isBusy }
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         let nextFolder = root.appendingPathComponent("SessionNext")

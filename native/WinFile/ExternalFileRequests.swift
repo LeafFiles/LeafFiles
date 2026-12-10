@@ -12,6 +12,50 @@ final class ExternalFileRequests: NSObject {
     private weak var manager: TabManager?
     var collectFiles: ([URL]) -> Void = { FileShelfStore.shared.add($0) }
 
+    static func revealLink(for path: String) -> URL? {
+        guard localURL(for: path) != nil else { return nil }
+        var components = URLComponents()
+        components.scheme = "leaffiles"
+        components.host = "reveal"
+        components.queryItems = [URLQueryItem(name: "path", value: path)]
+        return components.url
+    }
+
+    static func fileURL(fromRevealLink link: URL) -> URL? {
+        guard let components = URLComponents(url: link, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "leaffiles", components.host?.lowercased() == "reveal",
+              components.path.isEmpty, components.user == nil, components.password == nil,
+              components.port == nil, components.fragment == nil,
+              let items = components.queryItems, items.count == 1, let item = items.first,
+              item.name == "path", let path = item.value else { return nil }
+        return localURL(for: path)
+    }
+
+    private static func localURL(for path: String) -> URL? {
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    static func launchReveal(at path: String) -> Bool {
+        guard let link = revealLink(for: path) else { return false }
+        // Pass a reveal action to this bundle even when the app is already running.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-a", Bundle.main.bundlePath, link.absoluteString]
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    func receiveOpenEvents(_ urls: [URL]) {
+        receive(urls.filter(\.isFileURL), intent: .open)
+        receive(urls.compactMap(Self.fileURL(fromRevealLink:)), intent: .reveal)
+    }
+
     func registerRevealHandler() {
         NSAppleEventManager.shared().setEventHandler(
             self, andSelector: #selector(handleReveal(_:withReply:)),
@@ -66,8 +110,8 @@ final class ExternalFileRequests: NSObject {
     static func apply(_ urls: [URL], intent: Intent, to manager: TabManager) {
         for url in urls where url.isFileURL {
             do {
-                let values = try url.resourceValues(forKeys: [.isDirectoryKey])
-                if values.isDirectory == true {
+                let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+                if values.isDirectory == true && (intent == .open || values.isPackage != true) {
                     manager.newTab(startDirectory: url)
                 } else {
                     let tab = manager.newTab(startDirectory: url.deletingLastPathComponent())
