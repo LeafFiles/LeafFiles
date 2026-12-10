@@ -12,6 +12,23 @@ struct StorageCleanupHistoryEntry: Codable, Identifiable {
     var softwareName: String?
 }
 
+/// Menus, the footer and cleanup confirmation share the current page's selection.
+struct CleanupSelection<File: Identifiable> where File.ID == String {
+    let ids: Set<String>
+    let files: [File]
+    let bytes: Int64
+
+    init() {
+        ids = []; files = []; bytes = 0
+    }
+
+    init(in candidates: [File], matching ids: Set<String>, size: KeyPath<File, Int64>) {
+        files = ids.isEmpty ? [] : candidates.filter { ids.contains($0.id) }
+        self.ids = Set(files.lazy.map(\.id))
+        bytes = files.reduce(0) { $0 + $1[keyPath: size] }
+    }
+}
+
 struct SoftwareCleanupApp: Identifiable {
     static let otherSourceID = "__winfile_other_apps__"
     let id: String
@@ -118,8 +135,15 @@ final class StorageCleanupModel: ObservableObject {
         var kindCounts: [String: Int] = [:]
     }
     static let pageSize = 200
-    @Published private(set) var result = StorageCleanupScanResult()
-    @Published private(set) var display = Display()
+    @Published private(set) var result = StorageCleanupScanResult() {
+        didSet { cachedOwners = nil }
+    }
+    @Published private(set) var display = Display() {
+        didSet {
+            if !selection.isEmpty { updateSelection(oldValue.page == display.page ? selection : []) }
+            clearTrashConfirmation()
+        }
+    }
     @Published private(set) var isScanning = false
     @Published private(set) var isCleaning = false
     @Published private(set) var hasScanned = false
@@ -128,7 +152,15 @@ final class StorageCleanupModel: ObservableObject {
     @Published private(set) var cleaningIndex = 0
     @Published private(set) var cleaningTotal = 0
     @Published private(set) var isStoppingCleanup = false
-    @Published var selection = Set<String>()
+    @Published private var selected = CleanupSelection<StorageCleanupFile>()
+    var selection: Set<String> {
+        get { selected.ids }
+        set {
+            guard newValue != selected.ids else { return }
+            updateSelection(newValue)
+            clearTrashConfirmation()
+        }
+    }
     @Published var search = "" { didSet { if search != oldValue { filtersChanged() } } }
     @Published var category = "all" { didSet { if category != oldValue { filtersChanged() } } }
     @Published var owner = "all" { didSet { if owner != oldValue { filtersChanged() } } }
@@ -145,7 +177,9 @@ final class StorageCleanupModel: ObservableObject {
     let analysis = SoftwareAnalysisModel()
     private var softwarePageActive = false
     let softwareMode: Bool
-    @Published private(set) var softwareChoices = [SoftwareCleanupApp(id: "wechat", name: "WeChat")]
+    @Published private(set) var softwareChoices = [SoftwareCleanupApp(id: "wechat", name: "WeChat")] {
+        didSet { cachedOwners = nil }
+    }
     @Published private(set) var selectedSoftwareID = "wechat"
     @Published private(set) var softwareDataLocations: [SoftwareDataLocation] = []
     @Published private(set) var softwareDataUsage: [SoftwareDataUsage] = []
@@ -174,6 +208,7 @@ final class StorageCleanupModel: ObservableObject {
     private var configurationAtScan: StorageCleanupConfiguration?
     private var sourceNames: [String: String] = [:]
     private var sourceLanguage = ""
+    private var cachedOwners: [String]?
     private static let ignoreKey = "StorageCleanup.ignored.v1"
     private static let historyKey = "StorageCleanup.history.v1"
     private static let downloadFolderKey = "StorageCleanup.baiduDownloadFolder.v1"
@@ -439,18 +474,32 @@ final class StorageCleanupModel: ObservableObject {
                                     minimumAgeDays: minimumAgeDays, minimumLargeBytes: Int64(minimumLargeMB) * 1024 * 1024)
     }
     var owners: [String] {
-        var values = Set(result.files.map { sourceOwner(for: $0) })
-        if owner != "all" { values.insert(owner) }
-        return values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        refreshSourceLanguage()
+        let names: [String]
+        if let cachedOwners { names = cachedOwners }
+        else {
+            names = Set(result.files.lazy.map { self.sourceOwner(for: $0) })
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            cachedOwners = names
+        }
+        guard owner != "all", !names.contains(owner) else { return names }
+        return (names + [owner]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
-    var selectedFiles: [StorageCleanupFile] { result.files.filter { selection.contains($0.id) } }
-    var selectedBytes: Int64 { selectedFiles.reduce(0) { $0 + $1.size } }
-    var totalBytes: Int64 { result.files.reduce(0) { $0 + $1.size } }
+    private func updateSelection(_ ids: Set<String>) {
+        selected = CleanupSelection(in: display.rows, matching: ids, size: \.size)
+    }
+    var selectedFiles: [StorageCleanupFile] { selected.files }
+    var selectedCount: Int { selected.files.count }
+    var selectedBytes: Int64 { selected.bytes }
+    var totalBytes: Int64 { display.kindBytes.values.reduce(0, +) }
+
+    private func refreshSourceLanguage() {
+        let language = Localization.languageCode
+        if sourceLanguage != language { sourceNames = [:]; cachedOwners = nil; sourceLanguage = language }
+    }
     private func sourceOwner(for file: StorageCleanupFile) -> String {
         guard let id = file.rule.bundleID else { return file.rule.owner }
         if softwareMode && id.lowercased() == selectedSoftwareID { return softwareTitle }
-        let language = Localization.languageCode
-        if sourceLanguage != language { sourceNames = [:]; sourceLanguage = language }
         let key = id + "\n" + file.rule.owner
         if let name = sourceNames[key] { return name }
         let name = SoftwareCleanupApp.sourceName(id: id, fallback: file.rule.owner)
@@ -458,7 +507,9 @@ final class StorageCleanupModel: ObservableObject {
         return name
     }
     func displayOwner(for file: StorageCleanupFile) -> String {
-        file.rule.bundleID == nil ? file.rule.owner : ownerTitle(sourceOwner(for: file))
+        guard file.rule.bundleID != nil else { return file.rule.owner }
+        refreshSourceLanguage()
+        return ownerTitle(sourceOwner(for: file))
     }
     func ownerTitle(_ value: String) -> String {
         if value == SoftwareCleanupApp.otherSourceID { return L("cleanup.otherApps", "其他应用") }
@@ -471,14 +522,14 @@ final class StorageCleanupModel: ObservableObject {
     }
     func accept(_ result: StorageCleanupScanResult) {
         self.result = result; sourceNames = [:]; hasScanned = true
-        selection.formIntersection(Set(result.files.map(\.id)))
         rebuild()
     }
     private func filtersChanged() {
         discardPendingTrash()
         rebuild()
     }
-    func rebuild(page: Int = 0) {
+    func rebuild() {
+        if owner != "all" { refreshSourceLanguage() }
         var filtered = result.files.filter {
             (category == "all" || $0.rule.kind.rawValue == category) && (owner == "all" || sourceOwner(for: $0) == owner)
                 && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.url.path.localizedCaseInsensitiveContains(search))
@@ -491,21 +542,27 @@ final class StorageCleanupModel: ObservableObject {
             }
         }
         let pages = max(1, (filtered.count + Self.pageSize - 1) / Self.pageSize)
-        let page = min(max(0, page), pages - 1)
-        let start = page * Self.pageSize
         var kindBytes: [String: Int64] = [:]
         var kindCounts: [String: Int] = [:]
         for file in result.files {
             kindBytes[file.rule.kind.rawValue, default: 0] += file.size
             kindCounts[file.rule.kind.rawValue, default: 0] += 1
         }
-        display = Display(filtered: filtered, rows: Array(filtered.dropFirst(start).prefix(Self.pageSize)),
-                          page: page, pages: pages, bytes: filtered.reduce(0) { $0 + $1.size },
+        display = Display(filtered: filtered, rows: Array(filtered.prefix(Self.pageSize)),
+                          pages: pages, bytes: filtered.reduce(0) { $0 + $1.size },
                           kindBytes: kindBytes, kindCounts: kindCounts)
     }
+    func goToPage(_ target: Int) {
+        let page = min(max(0, target), display.pages - 1)
+        guard page != display.page else { return }
+        var next = display
+        next.page = page
+        next.rows = Array(next.filtered.dropFirst(page * Self.pageSize).prefix(Self.pageSize))
+        display = next
+    }
     func selectAll() {
-        guard !scanNeedsRefresh, !showsQQReceivedFiles else { return }
-        selection = Set(display.filtered.map(\.id))
+        guard !busy, !scanNeedsRefresh, !showsQQReceivedFiles else { return }
+        selection = Set(display.rows.lazy.map(\.id))
     }
     private func invalidateScanSettings() {
         guard hasScanned || isScanning else { return }
@@ -548,7 +605,7 @@ final class StorageCleanupModel: ObservableObject {
         if !ignored.contains(url) { ignored.append(url) }
         defaults.set(ignored.map(\.path), forKey: Self.ignoreKey)
         result.files.removeAll { StorageCleanupService.contains($0.url, in: url) }
-        selection.formIntersection(Set(result.files.map(\.id))); rebuild()
+        rebuild()
     }
     func removeIgnore(_ url: URL) {
         guard !busy else { return }
@@ -567,7 +624,8 @@ final class StorageCleanupModel: ObservableObject {
         let id = UUID(); generation = id
         let config = configuration; configurationAtScan = config
         let running = StorageCleanupService.runningBundleIDs()
-        isScanning = true; scanNeedsRefresh = false; message = nil; selection = []; progress = StorageCleanupProgress()
+        discardPendingTrash()
+        isScanning = true; scanNeedsRefresh = false; message = nil; progress = StorageCleanupProgress()
         task = Task { [weak self] in
             let worker = Task.detached(priority: .utility) {
                 StorageCleanupService.scan(config, running: running, cancelled: { Task.isCancelled }) { value in
@@ -590,7 +648,12 @@ final class StorageCleanupModel: ObservableObject {
     }
     func discardPendingTrash() {
         guard !isCleaning else { return }
-        selection = []; pendingFiles = []; confirmsTrash = false
+        selection = []
+        clearTrashConfirmation()
+    }
+    private func clearTrashConfirmation() {
+        pendingFiles = []
+        if confirmsTrash { confirmsTrash = false }
     }
     func dismissMessage() { message = nil }
     static func outcomeMessage(_ outcome: StorageCleanupOutcome) -> String {
@@ -631,7 +694,7 @@ final class StorageCleanupModel: ObservableObject {
             let (outcome, updatedResult) = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self else { return }
             self.result = updatedResult
-            self.selection.subtract(outcome.removed); self.rebuild()
+            self.rebuild()
             FileOperationHistory.shared.record(title: self.softwareMode ? self.softwareTitle : L("cleanup.title", "空间清理"), moves: outcome.moves)
             let entry = StorageCleanupHistoryEntry(date: Date(), count: outcome.removed.count, bytes: outcome.bytes,
                                                    failures: outcome.failures.count, cancelled: outcome.cancelled,
@@ -643,5 +706,29 @@ final class StorageCleanupModel: ObservableObject {
             if self.softwareMode && !outcome.removed.isEmpty { self.refreshSoftwareChoices() }
             TabDiagnostics.shared.record("cleanup.finished", detail: "moved=\(outcome.removed.count) skipped=\(outcome.failures.count) cancelled=\(outcome.cancelled)")
         }
+    }
+}
+
+/// Limit native table updates and context-menu actions to rows on the current page.
+struct CleanupPageSelection {
+    private let pageIDs: Set<String>
+
+    init<Rows: Collection>(_ rows: Rows) where Rows.Element: Identifiable, Rows.Element.ID == String {
+        pageIDs = Set(rows.lazy.map(\.id))
+    }
+
+    func visible(in selection: Set<String>) -> Set<String> {
+        pageIDs.filter(selection.contains)
+    }
+
+    func updating(_ selection: Set<String>, to newPageSelection: Set<String>) -> Set<String>? {
+        guard newPageSelection.isSubset(of: pageIDs) else { return nil }
+        guard selection != newPageSelection else { return nil }
+        return newPageSelection
+    }
+
+    func contextTargets(_ ids: Set<String>, in selection: Set<String>) -> Set<String> {
+        guard !ids.isEmpty, ids.isSubset(of: pageIDs) else { return [] }
+        return ids.isSubset(of: selection) ? visible(in: selection) : ids
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 
 /// Open and reveal requests wait for a browser window. Collecting references
 /// from Finder works as soon as macOS registers the Services provider.
@@ -10,6 +11,24 @@ final class ExternalFileRequests: NSObject {
     private weak var browserWindow: NSWindow?
     private weak var manager: TabManager?
     var collectFiles: ([URL]) -> Void = { FileShelfStore.shared.add($0) }
+
+    func registerRevealHandler() {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(handleReveal(_:withReply:)),
+            forEventClass: AEEventClass(kAEMiscStandards), andEventID: AEEventID(kAEMakeObjectsVisible))
+    }
+
+    @objc private func handleReveal(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+        receive(Self.revealedURLs(in: event), intent: .reveal)
+    }
+
+    static func revealedURLs(in event: NSAppleEventDescriptor) -> [URL] {
+        guard let object = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) else { return [] }
+        let items = object.descriptorType == DescType(typeAEList)
+            ? (0..<object.numberOfItems).compactMap { object.atIndex($0 + 1) }
+            : [object]
+        return items.compactMap { $0.coerce(toDescriptorType: DescType(typeFileURL))?.fileURLValue }
+    }
 
     private static func distinctFiles(_ urls: [URL]) -> [URL] {
         var seen = Set<String>()
@@ -34,6 +53,7 @@ final class ExternalFileRequests: NSObject {
               let window = (NSApp.keyWindow.flatMap { BrowserWindowCommands.shared.manager(for: $0) === manager ? $0 : nil }) ?? browserWindow else { return }
         let requests = pending
         pending.removeAll()
+        manager.isShowingSettings = false
         for request in requests {
             Self.apply(request.urls, intent: request.intent, to: manager)
         }

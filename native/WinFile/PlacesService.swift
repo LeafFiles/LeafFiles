@@ -416,15 +416,4 @@ enum PlacesService {
         return type.isEmpty ? nil : type
     }
 
-    /// 弹出（卸载）可移动磁盘
-    @discardableResult
-    static func eject(_ drive: DriveInfo) -> Bool {
-        guard !drive.isRoot else { return false }
-        do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: drive.url)
-            return true
-        } catch {
-            return false
-        }
-    }
 }

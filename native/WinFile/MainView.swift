@@ -26,10 +26,7 @@ struct MainView: View {
     @State private var tabFrames: [UUID: CGRect] = [:]
     @State private var draggingTabID: UUID?
     @State private var dragTargetID: UUID?
-    @State private var splitLeftID: UUID?
-    @State private var splitRightID: UUID?
     @State private var splitAxis: BrowserSplitAxis = .sideBySide
-    @State private var lastRegularTabID: UUID?
 
     /// 兼容旧测试入口
     static var currentTabManager: TabManager? { WindowBridge.shared.tabManager }
@@ -61,10 +58,7 @@ struct MainView: View {
     private var activeTab: WinFileTab { reader.tab }
     private var model: BrowserModel { reader.model }
     private var tabs: [WinFileTab] { reader.tabs }
-    private var isSplitDisplayed: Bool {
-        guard let active = tabManager.activeID, let left = splitLeftID, let right = splitRightID else { return false }
-        return active == left || active == right
-    }
+    private var isSplitDisplayed: Bool { tabManager.isSplitDisplayed }
 
     /// 页签切换后无需手工同步：reader 会自行重新绑定
     private func adopt(_ tab: WinFileTab) { _ = tab }
@@ -104,7 +98,9 @@ struct MainView: View {
                     CollapsedPaneHandle(expandsToRight: true, title: L("action.showSidebar", "显示侧边栏"),
                                         expand: { showSidebar = true })
                 }
-                contentPane(compact: paneBudget - widths.sidebar - widths.inspector < 560)
+                let handles = (showSidebar ? 1 : 0) + (inspectorVisible ? 1 : 0)
+                let contentWidth = max(0, paneBudget - widths.sidebar - widths.inspector - CGFloat(handles) * PaneLayout.divider)
+                contentPane(width: contentWidth)
                 if inspectorVisible {
                     PaneResizeHandle(preferredWidth: $inspectorWidth, actualWidth: widths.inspector, range: 200...420,
                                      expandsToRight: false, title: L("layout.inspectorWidth", "详细信息宽度"), defaultWidth: 264,
@@ -118,11 +114,11 @@ struct MainView: View {
         }
     }
 
-    private func contentPane(compact: Bool) -> some View {
+    private func contentPane(width: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
-                tabStrip
-                addressBar(compact: compact)
+                tabStrip(width: width)
+                addressBar(compact: width < 560)
             }
             .background(WorkspaceChrome(material: .bar))
             .zIndex(1)
@@ -197,8 +193,6 @@ struct MainView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onChange(of: tabManager.activeID) { _ in syncSplitSelection() }
-            .onChange(of: tabs.map(\.id)) { _ in reconcileSplitTabs() }
             .onChange(of: tabManager.isShowingSettings) { showing in
                 if showing {
                     editingPath = false
@@ -227,7 +221,7 @@ struct MainView: View {
             }
             engine.scheduleCategoryCount()
             adopt(tabManager.activeTab)
-            if initialSplit && splitRightID == nil,
+            if initialSplit && tabManager.splitTabIDs.isEmpty,
                let other = tabs.first(where: { $0.id != tabManager.activeTab.id }) {
                 startSplit(with: other)
             }
@@ -393,8 +387,7 @@ struct MainView: View {
     // MARK: - 页签管理
 
     private func newTab(startDirectory: URL? = nil, activate: Bool = true) {
-        let tab = tabManager.newTab(startDirectory: startDirectory, activate: activate)
-        if activate && splitRightID != nil { lastRegularTabID = tab.id }
+        tabManager.newTab(startDirectory: startDirectory, activate: activate)
         adopt(tabManager.activeTab)
     }
 
@@ -412,7 +405,6 @@ struct MainView: View {
             TabDiagnostics.shared.record("selectTab.skipped", detail: "已是活动页签")
             return
         }
-        if splitRightID != nil && tab.id != splitLeftID && tab.id != splitRightID { lastRegularTabID = tab.id }
         resetTransientState()
         tabManager.select(tab)
         adopt(tabManager.activeTab)
@@ -435,105 +427,109 @@ struct MainView: View {
     private func closeCurrentTab() { tabManager.closeActive() }
     var tabCount: Int { tabManager.count }
 
-    /// 页签栏（对应 Windows 资源管理器顶部的标签页条）
-    /// 注意：这里刻意不使用 ScrollView —— 横向 ScrollView 会参与点击手势仲裁，
-    /// 实测会导致页签点击无响应。页签数量有限，普通 HStack 足够。
-    private var tabStrip: some View {
-        GeometryReader { geometry in
-            let grouped = Set([splitLeftID, splitRightID].compactMap { $0 })
-            let visible = tabManager.visibleTabs(width: geometry.size.width - (grouped.isEmpty ? 0 : 180),
-                                                 excluding: grouped, preferred: lastRegularTabID,
-                                                 itemWidth: grouped.isEmpty ? 160 : 80)
-            HStack(spacing: 4) {
-                if let left = tabs.first(where: { $0.id == splitLeftID }),
-                   let right = tabs.first(where: { $0.id == splitRightID }) {
-                    HStack(spacing: 1) {
-                        tabChip(left, grouped: true)
-                        Rectangle().fill(InterfaceStyle.border.opacity(0.7)).frame(width: 1, height: 15)
-                        tabChip(right, grouped: true)
-                        Menu {
-                            Button(L("workspace.save", "保存双栏工作区")) { splitAction(left, right, compare: false) }
-                            Button(L("compare.title", "比较两栏")) { splitAction(left, right, compare: true) }
-                        } label: { Image(systemName: "ellipsis.circle") }
-                            .menuStyle(.borderlessButton).fixedSize()
-                            .leafButtonHelp(L("workspace.actions", "双栏操作"),
-                                            detail: L("tabs.split.actions.detail", "保存或比较两栏打开的本地文件夹。"))
-                            .accessibilityIdentifier("tabs.split.actions")
-                        Button { splitAxis = splitAxis.other } label: {
-                            Image(systemName: splitAxis.other.symbol).frame(width: 22, height: 24)
-                        }.buttonStyle(.plain)
-                            .leafButtonHelp(splitAxis.other.title,
-                                            detail: L("tabs.split.orientation.detail", "当前为%@。点按可改变两栏的排列方向。", splitAxis.title))
-                            .accessibilityIdentifier("tabs.split.orientation")
-                        Button { toggleSplit() } label: {
-                            Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                                .frame(width: 20, height: 24)
-                        }.buttonStyle(.plain).foregroundStyle(.secondary)
-                            .leafButtonHelp(L("split.close", "退出分屏"),
-                                            detail: L("tabs.split.close.detail", "回到单栏浏览，保留两个标签页。"))
-                            .accessibilityIdentifier("tabs.split.toggle")
+    private func tabStrip(width: CGFloat) -> some View {
+        let controlsWidth: CGFloat = tabManager.splitTabIDs.isEmpty ? 86 : 110
+        let rows = tabManager.tabStripRows(width: width - 20, controlsWidth: controlsWidth)
+        return VStack(alignment: .leading, spacing: 3) {
+            ForEach(rows.indices, id: \.self) { index in
+                HStack(spacing: 4) {
+                    ForEach(rows[index]) { tab in
+                        tabChip(tab, grouped: tabManager.splitTabIDs.contains(tab.id))
                     }
-                    .padding(2)
-                    .background(InterfaceStyle.softAccent, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(InterfaceStyle.border.opacity(0.55)))
-                    .frame(maxWidth: 260)
-                    .accessibilityIdentifier("tabs.split.group")
+                    Spacer(minLength: 0)
+                    if index == rows.startIndex {
+                        tabStripControls.frame(width: controlsWidth, alignment: .trailing)
+                    }
                 }
-                ForEach(visible) { tab in
-                    tabChip(tab)
+                .frame(height: 28)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .coordinateSpace(name: "tabStrip")
+        .onPreferenceChange(TabFramePreferenceKey.self) { tabFrames = $0 }
+        .background(BrowserInteractionBoundary())
+    }
+
+    private var tabStripControls: some View {
+        HStack(spacing: 4) {
+            Button { newTab() } label: { Image(systemName: "plus") }
+                .buttonStyle(LeafToolbarButtonStyle())
+                .leafButtonHelp(L("tab.new", "新标签页"), detail: L("tabs.new.detail", "在新标签页打开主页（⌘T）。"))
+            splitMenu
+            if !tabManager.splitTabIDs.isEmpty {
+                Button { tabManager.setSplitTabs([]) } label: {
+                    Image(systemName: "rectangle").frame(width: 22, height: 24)
                 }
-                Button { newTab() } label: { Image(systemName: "plus") }
-                    .buttonStyle(LeafToolbarButtonStyle())
-                    .leafButtonHelp(L("tab.new", "新标签页"), detail: L("tabs.new.detail", "在新标签页打开主页（⌘T）。"))
-                if splitRightID == nil {
-                    Menu {
-                        ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
-                            Button {
-                                let tab = tabManager.newTab(activate: false)
-                                startSplit(with: tab, axis: axis)
-                            } label: {
-                                Label(axis.newTabTitle, systemImage: axis.symbol)
-                            }
-                        }
-                        if tabs.count > 1 {
-                            Divider()
-                            Menu(L("split.existingTab", "与已有标签页分屏")) {
-                                ForEach(tabs.filter { $0.id != activeTab.id }) { tab in
-                                    Menu(tab.title) {
-                                        ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
-                                            Button(axis.title) { startSplit(with: tab, axis: axis) }
-                                        }
-                                    }
+                .buttonStyle(.plain)
+                .leafButtonHelp(L("split.close", "退出分屏"), detail: L("tabs.split.close.detail", "回到单栏浏览，保留已打开的标签页。"))
+                .accessibilityIdentifier("tabs.split.close")
+            }
+            Menu {
+                ForEach(tabs) { tab in
+                    Button { selectTab(tab) } label: {
+                        Label((tab.isPinned ? "📌 " : "") + tab.title, systemImage: tab.id == activeTab.id ? "checkmark" : tab.symbol)
+                    }
+                }
+                Divider()
+                Button(activeTab.isPinned ? L("tab.unpin", "取消固定标签页") : L("tab.pin", "固定标签页")) { tabManager.togglePin(activeTab) }
+                Button(L("tab.restore", "恢复关闭的标签页")) { tabManager.restoreClosedTab() }
+                    .disabled(tabManager.closedTabs.isEmpty)
+            } label: { Image(systemName: "chevron.down").frame(width: 20, height: 22) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .leafButtonHelp(L("tab.all", "所有标签页（%d）", tabs.count),
+                            detail: L("tabs.all.detail", "切换标签页，或管理固定和最近关闭的标签页。"))
+        }
+    }
+
+    private var splitMenu: some View {
+        let panes = tabManager.splitTabs
+        let available = tabs.filter { $0.id != activeTab.id && !tabManager.splitTabIDs.contains($0.id) }
+        return Menu {
+            if panes.isEmpty {
+                ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
+                    Button {
+                        startSplit(with: tabManager.newTab(activate: false), axis: axis)
+                    } label: { Label(axis.newTabTitle, systemImage: axis.symbol) }
+                }
+                if !available.isEmpty {
+                    Menu(L("split.existingTab", "与已有标签页分屏")) {
+                        ForEach(available) { tab in
+                            Menu(tab.title) {
+                                ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
+                                    Button(axis.title) { startSplit(with: tab, axis: axis) }
                                 }
                             }
                         }
-                    } label: {
-                        Image(systemName: "rectangle.split.2x1").frame(width: 22, height: 22)
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .leafButtonHelp(L("split.menu", "分屏"),
-                                    detail: L("tabs.split.open.detail", "选择左右或上下分屏，同时查看两个标签页。"))
-                    .accessibilityIdentifier("tabs.split.toggle")
                 }
-                Menu {
-                    ForEach(tabs) { tab in
-                        Button { selectTab(tab) } label: {
-                            Label((tab.isPinned ? "📌 " : "") + tab.title, systemImage: tab.id == activeTab.id ? "checkmark" : tab.symbol)
+            } else {
+                if panes.count < TabManager.maximumSplitTabs {
+                    Button(L("split.addNew", "新建标签页并加入分屏")) { addToSplit(tabManager.newTab(activate: false)) }
+                    let ungrouped = tabs.filter { !tabManager.splitTabIDs.contains($0.id) }
+                    if !ungrouped.isEmpty {
+                        Menu(L("split.addExisting", "将已有标签页加入分屏")) {
+                            ForEach(ungrouped) { tab in Button(tab.title) { addToSplit(tab) } }
                         }
                     }
                     Divider()
-                    Button(activeTab.isPinned ? L("tab.unpin", "取消固定标签页") : L("tab.pin", "固定标签页")) { tabManager.togglePin(activeTab) }
-                    Button(L("tab.restore", "恢复关闭的标签页")) { tabManager.restoreClosedTab() }
-                        .disabled(tabManager.closedTabs.isEmpty)
-                } label: { Image(systemName: "chevron.down").frame(width: 20, height: 22) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .leafButtonHelp(L("tab.all", "所有标签页（%d）", tabs.count),
-                                detail: L("tabs.all.detail", "切换标签页，或管理固定和最近关闭的标签页。"))
-                Spacer(minLength: 0)
-            }.padding(.horizontal, 10).padding(.vertical, 5)
-                .coordinateSpace(name: "tabStrip")
-                .onPreferenceChange(TabFramePreferenceKey.self) { tabFrames = $0 }
-        }.frame(height: 38).background(BrowserInteractionBoundary())
+                }
+                if !isSplitDisplayed, let first = panes.first {
+                    Button(L("split.show", "返回分屏")) { selectTab(first) }
+                }
+                Button { splitAxis = splitAxis.other } label: {
+                    Label(panes.count == 2 ? splitAxis.other.title : L("split.rotate", "切换分屏排列"), systemImage: splitAxis.other.symbol)
+                }
+                if panes.count == 2 {
+                    Button(L("workspace.save", "保存双栏工作区")) { splitAction(panes[0], panes[1], compare: false) }
+                    Button(L("compare.title", "比较两栏")) { splitAction(panes[0], panes[1], compare: true) }
+                }
+            }
+        } label: {
+            Image(systemName: panes.count > 2 ? "rectangle.split.2x2" : splitAxis.symbol).frame(width: 22, height: 22)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .leafButtonHelp(L("split.menu", "分屏"), detail: L("tabs.split.open.detail", "同时查看两个至四个标签页。"))
+        .accessibilityIdentifier("tabs.split.toggle")
     }
 
     private func tabChip(_ tab: WinFileTab, grouped: Bool = false) -> some View {
@@ -547,7 +543,7 @@ struct MainView: View {
                         }
                     },
                     onMerge: { BrowserWindowCommands.shared.mergeOtherWindows(into: tabManager) },
-                    isDropTargeted: dragTargetID == tab.id, grouped: grouped)
+                    onSplit: splitTabAction(for: tab), isDropTargeted: dragTargetID == tab.id, grouped: grouped)
             .background(GeometryReader { proxy in
                 Color.clear.preference(key: TabFramePreferenceKey.self,
                     value: [tab.id: proxy.frame(in: .named("tabStrip"))])
@@ -565,7 +561,7 @@ struct MainView: View {
                     draggingTabID = nil
                     dragTargetID = nil
                 })
-            .frame(maxWidth: grouped ? 138 : 200)
+            .frame(maxWidth: 160)
     }
 
     // MARK: - 地址栏
@@ -727,35 +723,52 @@ struct MainView: View {
 
     // MARK: - 内容区
 
-    @ViewBuilder private var contentArea: some View {
-        // 内容区必须自行观察模型：MainView 这一层不随模型变化重绘，
-        // 否则文件列表会一直绑在旧模型上（表现为"点了跳转，要切页签才看到"）
-        if let leftID = splitLeftID, let rightID = splitRightID,
-           let left = tabs.first(where: { $0.id == leftID }),
-           let right = tabs.first(where: { $0.id == rightID }) {
-            ZStack {
+    private var contentArea: some View {
+        let panes = tabManager.splitTabs
+        return ZStack {
+            if !panes.isEmpty {
                 VStack(spacing: 0) {
-                    BrowserPaneSplit(axis: splitAxis, first: splitPane(left), second: splitPane(right))
+                    splitContent(panes)
                     if isSplitDisplayed {
-                        let fromLeft = activeTab.id == left.id
-                        SplitTransferActions(source: fromLeft ? left.model : right.model,
-                                             target: fromLeft ? right.model : left.model,
-                                             direction: splitAxis == .sideBySide
-                                                ? (fromLeft ? "arrow.right" : "arrow.left")
-                                                : (fromLeft ? "arrow.down" : "arrow.up"))
+                        splitTransferActions(panes)
                     }
                 }
                 .opacity(isSplitDisplayed ? 1 : 0)
                 .allowsHitTesting(isSplitDisplayed)
                 .accessibilityHidden(!isSplitDisplayed)
-                if !isSplitDisplayed {
-                    CachedTabContent(engine: engine, manager: tabManager, tab: activeTab, tabs: tabs,
-                                     dialog: $dialog, openFolderPanel: { openFolderPanel() })
-                }
             }
+            if !isSplitDisplayed {
+                CachedTabContent(engine: engine, manager: tabManager, tab: activeTab, tabs: tabs,
+                                 dialog: $dialog, openFolderPanel: { openFolderPanel() })
+            }
+        }
+    }
+
+    @ViewBuilder private func splitTransferActions(_ panes: [WinFileTab]) -> some View {
+        if panes.count == 2 {
+            let fromFirst = activeTab.id == panes[0].id
+            let direction = splitAxis == .sideBySide
+                ? (fromFirst ? "arrow.right" : "arrow.left")
+                : (fromFirst ? "arrow.down" : "arrow.up")
+            SplitTransferActions(source: model, target: panes[fromFirst ? 1 : 0].model, direction: direction)
         } else {
-            CachedTabContent(engine: engine, manager: tabManager, tab: activeTab, tabs: tabs,
-                             dialog: $dialog, openFolderPanel: { openFolderPanel() })
+            MultiPaneTransferActions(source: model, targets: panes.filter { $0.id != activeTab.id })
+        }
+    }
+
+    @ViewBuilder private func splitContent(_ panes: [WinFileTab]) -> some View {
+        if panes.count == 2 {
+            BrowserPaneSplit(axis: splitAxis, first: splitPane(panes[0]), second: splitPane(panes[1]))
+        } else if panes.count >= 3 {
+            BrowserPaneSplit(axis: splitAxis.other,
+                first: BrowserPaneSplit(axis: splitAxis, first: splitPane(panes[0]), second: splitPane(panes[1])),
+                second: Group {
+                    if panes.count == 4 {
+                        BrowserPaneSplit(axis: splitAxis, first: splitPane(panes[2]), second: splitPane(panes[3]))
+                    } else {
+                        splitPane(panes[2])
+                    }
+                })
         }
     }
 
@@ -768,6 +781,7 @@ struct MainView: View {
                              onActivate: { if isSplitDisplayed { selectTab(tab) } })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+            .id(tab.id)
             .overlay {
                 if isSplitDisplayed && tab.id == tabManager.activeID {
                     Rectangle()
@@ -776,10 +790,6 @@ struct MainView: View {
                         .accessibilityHidden(true)
                 }
             }
-    }
-
-    private func updateVisibleSplitTabs() {
-        tabManager.setAdditionalVisibleTabs(isSplitDisplayed ? Set([splitLeftID, splitRightID].compactMap { $0 }) : [])
     }
 
     private func splitAction(_ left: WinFileTab, _ right: WinFileTab, compare: Bool) {
@@ -801,43 +811,35 @@ struct MainView: View {
         let restored = tabManager.openWorkspace(pair)
         guard let (left, right) = restored else { dialog = .repairPair(pair); return }
         splitAxis = pair.stacked ? .stacked : .sideBySide
-        splitLeftID = left.id
-        splitRightID = right.id
-        updateVisibleSplitTabs()
+        tabManager.setSplitTabs([left.id, right.id])
     }
 
-    private func toggleSplit() {
-        if splitRightID != nil {
-            splitLeftID = nil; splitRightID = nil
-            tabManager.setAdditionalVisibleTabs([])
-        }
-    }
-
-    private func startSplit(with right: WinFileTab, axis: BrowserSplitAxis = .sideBySide) {
-        let left = tabManager.activeTab
-        guard left.id != right.id, tabs.contains(where: { $0.id == right.id }) else { return }
+    private func startSplit(with other: WinFileTab, axis: BrowserSplitAxis = .sideBySide) {
         splitAxis = axis
-        splitLeftID = left.id; splitRightID = right.id
-        updateVisibleSplitTabs()
+        tabManager.setSplitTabs([activeTab.id, other.id])
     }
 
-    private func syncSplitSelection() {
-        guard splitRightID != nil else { return }
-        if let active = tabManager.activeID, active != splitLeftID && active != splitRightID {
-            lastRegularTabID = active
-        }
-        updateVisibleSplitTabs()
+    private func addToSplit(_ tab: WinFileTab) {
+        tabManager.setSplitTabs(tabManager.splitTabIDs + [tab.id])
+        selectTab(tab)
     }
 
-    private func reconcileSplitTabs() {
-        guard let left = splitLeftID, let right = splitRightID else { return }
-        let live = Set(tabs.map(\.id))
-        guard live.contains(left), live.contains(right) else {
-            splitLeftID = nil; splitRightID = nil
-            tabManager.setAdditionalVisibleTabs([])
-            return
+    private func splitTabAction(for tab: WinFileTab) -> (title: String, action: () -> Void)? {
+        let ids = tabManager.splitTabIDs
+        if ids.contains(tab.id) {
+            return (L("split.removeTab", "从分屏移除标签页"), {
+                let remaining = ids.filter { $0 != tab.id }
+                tabManager.setSplitTabs(remaining)
+                if tab.id == activeTab.id, let next = tabManager.splitTabs.first { selectTab(next) }
+            })
         }
-        updateVisibleSplitTabs()
+        if !ids.isEmpty, ids.count < TabManager.maximumSplitTabs {
+            return (L("split.addTab", "加入分屏"), { addToSplit(tab) })
+        }
+        if ids.isEmpty, tab.id != activeTab.id {
+            return (L("split.existingTab", "与已有标签页分屏"), { startSplit(with: tab) })
+        }
+        return nil
     }
 
     // MARK: - 工具栏
@@ -1095,6 +1097,7 @@ struct TabChipView: View {
     let onDuplicate: () -> Void
     let onDetach: () -> Void
     let onMerge: () -> Void
+    let onSplit: (title: String, action: () -> Void)?
     let isDropTargeted: Bool
     var grouped = false
     @Environment(\.colorSchemeContrast) private var contrast
@@ -1145,7 +1148,7 @@ struct TabChipView: View {
             .buttonStyle(.plain)
             .leafHelp(tab.pathDescription)
             .accessibilityAddTraits(isActive ? .isSelected : [])
-            if !tab.isPinned && !grouped {
+            if !tab.isPinned {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .semibold))
@@ -1159,12 +1162,12 @@ struct TabChipView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 7)
-                .fill(isActive ? InterfaceStyle.canvas : (isHovering ? InterfaceStyle.softAccent : Color.clear))
+                .fill(isActive ? InterfaceStyle.canvas : (grouped || isHovering ? InterfaceStyle.softAccent : Color.clear))
                 .shadow(color: .black.opacity(isActive && !grouped ? 0.08 : 0), radius: 1.5, y: 1)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(isDropTargeted ? Color.accentColor : (isActive && !grouped ? InterfaceStyle.border.opacity(contrast == .increased ? 1 : 0.5) : Color.clear), lineWidth: isDropTargeted ? 2 : 1)
+                .strokeBorder(isDropTargeted ? Color.accentColor : (isActive ? InterfaceStyle.border.opacity(contrast == .increased ? 1 : 0.5) : Color.clear), lineWidth: isDropTargeted ? 2 : 1)
                 .allowsHitTesting(false)
         }
         .onHover { isHovering = $0 }
@@ -1175,6 +1178,10 @@ struct TabChipView: View {
             Button(L("tab.moveRight", "向右移动标签页")) { manager.moveTab(tab, direction: 1) }
                 .disabled(!manager.canMoveTab(tab, direction: 1))
             Divider()
+            if let onSplit {
+                Button(onSplit.title, action: onSplit.action)
+                Divider()
+            }
             Button(L("tab.detach", "移到新窗口")) { onDetach() }.disabled(manager.count <= 1)
             Button(L("tab.mergeWindows", "合并所有窗口")) { onMerge() }
                 .disabled(!BrowserWindowCommands.shared.hasOtherWindows)

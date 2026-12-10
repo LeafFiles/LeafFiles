@@ -105,6 +105,22 @@ struct CleanupMessageBanner: View {
     }
 }
 
+struct CleanupSelectionActions: View {
+    let canSelectPage: Bool
+    @Binding var selection: Set<String>
+    let selectPage: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(L("cleanup.selectPage", "全选本页"), action: selectPage)
+                .disabled(!canSelectPage)
+            if !selection.isEmpty {
+                Button(L("cleanup.clearSelection", "清除选择")) { selection = [] }
+            }
+        }.buttonStyle(.link)
+    }
+}
+
 struct SoftwareCleanupView: View {
     @ObservedObject private var localization = Localization.shared
     @ObservedObject var model: BrowserModel
@@ -198,6 +214,7 @@ struct WeChatCleanupView: View {
     @ObservedObject var store: WeChatCleanupModel
     @ObservedObject var model: BrowserModel
     @Binding var dialog: DialogKind?
+    @State private var selectionTable = CleanupSelectionTable()
     @State private var showAdvancedFilters = false
     @State private var showFolderPicker = false
     @State private var usageByMonth = false
@@ -257,7 +274,7 @@ struct WeChatCleanupView: View {
             FolderPickerSheet(title: L("wechat.choose", "选择微信文件夹…"), onSelect: store.addFolder)
         }
         .alert(L("wechat.confirmTitle", "将所选附件移到废纸篓？"), isPresented: $store.confirmsTrash) {
-            Button(L("action.moveToTrash", "移到废纸篓"), role: .destructive) { store.clean(store.pendingTrashFiles) }
+            Button(L("action.moveToTrash", "移到废纸篓"), role: .destructive) { store.clean() }
             Button(L("button.cancel", "取消"), role: .cancel) {}
         } message: {
             Text(L("wechat.confirmMessage", "将清理 %d 个文件（%@）。这些附件可能无法在微信中再次打开。可从废纸篓恢复到原位置；建议先退出微信。", store.pendingTrashFiles.count,
@@ -513,9 +530,8 @@ struct WeChatCleanupView: View {
     }
 
     private var files: some View {
-        // 用与文件列表一致的 Table(of:) + TableRow 写法：行标识明确，差异计算更稳定。
-        // 数据源只给当前页（最多 200 行），避免整表重排时的超大规模 diff。
-        Table(of: WeChatFile.self, selection: $store.selection, sortOrder: sortOrder) {
+        let page = CleanupPageSelection(store.pagedFiles)
+        return Table(of: WeChatFile.self, selection: page.binding(to: $store.selection, table: selectionTable, rows: { store.pagedFiles }), sortOrder: sortOrder) {
             TableColumn(L("column.name", "名称"), value: \WeChatFile.name, comparator: .localizedStandard) { file in
                 let category = FileCategory(rawValue: file.kind.rawValue) ?? .other
                 HStack(spacing: 8) {
@@ -541,20 +557,24 @@ struct WeChatCleanupView: View {
         .tableStyle(.inset(alternatesRowBackgrounds: false))
         .environment(\.defaultMinListRowHeight, 34)
         .contextMenu(forSelectionType: String.self) { ids in
-            if !ids.isEmpty {
+            if !ids.isEmpty, let file = store.pagedFiles.first(where: { ids.contains($0.id) }) {
                 let _ = store.selectForContextMenu(ids)
                 FileItemContextMenu(engine: model.engine, model: model, dialog: $dialog,
-                                    item: store.selectedFiles.first.map { FileItem(weChatFile: $0) })
+                                    item: FileItem(weChatFile: file))
             } else {
                 Button(L("appData.rescan", "重新扫描")) { store.scan() }
-                Button(L("wechat.selectAll", "全选筛选结果")) { model.selectAll() }
+                Button(L("cleanup.selectPage", "全选本页")) { store.selectAll() }
+                    .disabled(!canSelectPage || operationInProgress)
             }
         }
         .onDeleteCommand { model.deleteSelection() }
         .background(
             TableDoubleClickInstaller { table in
+                selectionTable.view = table
                 TableColumnPreferences.install(on: table, kind: "wechat")
-                TableDiagnostics.installDoubleClick(on: table) { row in
+                TableDiagnostics.installDoubleClick(on: table, afterClick: { table in
+                    CleanupPageSelection.finishClick(in: table, rows: store.pagedFiles, selection: $store.selection)
+                }) { row in
                     guard !operationInProgress, let item = store.itemForActivation(at: row) else { return }
                     model.activate(item)
                 }
@@ -582,9 +602,9 @@ struct WeChatCleanupView: View {
         VStack(alignment: .leading, spacing: 8) {
             Divider().opacity(0.6)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { selectionSummary; selectAllAction; Spacer(minLength: 8); pageActions; trashAction }
+                HStack(spacing: 12) { selectionSummary; selectionActions; Spacer(minLength: 8); pageActions; trashAction }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack { selectionSummary; selectAllAction; Spacer(); pageActions }
+                    HStack { selectionSummary; selectionActions; Spacer(); pageActions }
                     HStack { Spacer(); trashAction }
                 }
             }
@@ -592,7 +612,7 @@ struct WeChatCleanupView: View {
     }
 
     private var selectionSummary: some View {
-        Text(L("cleanup.selectionSummary", "已选 %d 项 · %@", store.selectedFiles.count, FileItem.formatSize(store.selectedSize)))
+        Text(L("cleanup.selectionSummary", "已选 %d 项 · %@", store.selectedCount, FileItem.formatSize(store.selectedSize)))
             .font(.caption.weight(.medium)).monospacedDigit().fixedSize()
     }
 
@@ -600,30 +620,28 @@ struct WeChatCleanupView: View {
     private var pageActions: some View {
         if store.matchingCount > WeChatCleanupModel.pageSize {
             HStack(spacing: 8) {
-                Button { store.previousPage() } label: { Image(systemName: "chevron.left") }
+                Button { store.goToPage(store.page - 1) } label: { Image(systemName: "chevron.left") }
                     .leafHelp(L("wechat.pagePrev", "上一页")).disabled(!store.canGoPrevious || operationInProgress)
                 Text(L("wechat.page", "第 %d / %d 页", store.page + 1, store.pageCount))
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                Button { store.nextPage() } label: { Image(systemName: "chevron.right") }
+                Button { store.goToPage(store.page + 1) } label: { Image(systemName: "chevron.right") }
                     .leafHelp(L("wechat.pageNext", "下一页")).disabled(!store.canGoNext || operationInProgress)
             }
         }
     }
 
-    private var selectAllAction: some View {
-        Group {
-            if store.selection.isEmpty {
-                Button(L("wechat.selectAll", "全选筛选结果")) { store.selection = Set(store.visibleFiles.map(\.id)) }
-                    .disabled(store.visibleFiles.isEmpty)
-            } else {
-                Button(L("wechat.clearSelection", "清除选择")) { store.selection = [] }
-            }
-        }.buttonStyle(.link).disabled(operationInProgress)
+    private var canSelectPage: Bool {
+        store.selectedCount < store.pagedFiles.count
+    }
+
+    private var selectionActions: some View {
+        CleanupSelectionActions(canSelectPage: canSelectPage, selection: $store.selection, selectPage: store.selectAll)
+            .disabled(operationInProgress)
     }
 
     private var trashAction: some View {
         Button(role: .destructive) { store.requestTrash() } label: {
             Label(L("action.moveToTrash", "移到废纸篓"), systemImage: "trash")
-        }.buttonStyle(TrashActionStyle()).disabled(store.selectedFiles.isEmpty || operationInProgress)
+        }.buttonStyle(TrashActionStyle()).disabled(store.selectedCount == 0 || operationInProgress)
     }
 }

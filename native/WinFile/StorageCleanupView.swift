@@ -1,10 +1,61 @@
 import AppKit
 import SwiftUI
 
+final class CleanupSelectionTable {
+    weak var view: NSTableView?
+
+    var isEditingSelection: Bool {
+        guard let view, let event = NSApp.currentEvent, event.window === view.window else { return false }
+        switch event.type {
+        case .keyDown, .keyUp:
+            return view.window?.firstResponder === view
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
+            return view.visibleRect.contains(view.convert(event.locationInWindow, from: nil))
+        default:
+            return false
+        }
+    }
+}
+
+extension CleanupPageSelection {
+    func binding<Row: Identifiable>(to selection: Binding<Set<String>>, table: CleanupSelectionTable,
+                                    rows: @escaping () -> [Row]) -> Binding<Set<String>> where Row.ID == String {
+        Binding(
+            get: { visible(in: selection.wrappedValue) },
+            set: { ids in
+                let extending = NSApp.currentEvent?.modifierFlags.contains(.command) == true
+                guard let updated = updating(selection.wrappedValue, to: ids) else { return }
+                if !extending, table.isEditingSelection, let view = table.view {
+                    let actual = Self.selectedIDs(in: view, rows: rows())
+                    if selection.wrappedValue != actual { selection.wrappedValue = actual }
+                } else {
+                    selection.wrappedValue = updated
+                }
+            }
+        )
+    }
+
+    private static func selectedIDs<Row: Identifiable>(in table: NSTableView, rows: [Row]) -> Set<String> where Row.ID == String {
+        Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil })
+    }
+
+    // SwiftUI may include unrealized rows or report an empty set during a click.
+    // AppKit sends the table's action after it has finalized the actual row selection.
+    static func finishClick<Row: Identifiable>(in table: NSTableView, rows: [Row],
+                                                selection: Binding<Set<String>>) where Row.ID == String {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
+              !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.control),
+              table.clickedRow >= 0 else { return }
+        let ids = selectedIDs(in: table, rows: rows)
+        if selection.wrappedValue != ids { selection.wrappedValue = ids }
+    }
+}
+
 struct StorageCleanupView: View {
     @ObservedObject private var localization = Localization.shared
     @ObservedObject var store: StorageCleanupModel
     @ObservedObject var model: BrowserModel
+    @State private var selectionTable = CleanupSelectionTable()
     @State private var showsDetails = false
     @State private var showsSettings = false
     @State private var settingsPage = 0
@@ -527,7 +578,8 @@ struct StorageCleanupView: View {
     }
 
     private var files: some View {
-        Table(of: StorageCleanupFile.self, selection: $store.selection) {
+        let page = CleanupPageSelection(store.display.rows)
+        return Table(of: StorageCleanupFile.self, selection: page.binding(to: $store.selection, table: selectionTable, rows: { store.display.rows })) {
             TableColumn(L("column.name", "名称")) { file in
                 let parent = file.url.deletingLastPathComponent()
                 HStack(spacing: 9) {
@@ -552,7 +604,7 @@ struct StorageCleanupView: View {
         .tableStyle(.inset(alternatesRowBackgrounds: false))
         .environment(\.defaultMinListRowHeight, 44)
         .contextMenu(forSelectionType: String.self) { ids in
-            if let file = store.result.files.first(where: { ids.contains($0.id) }) {
+            if !ids.isEmpty, let file = store.display.rows.first(where: { ids.contains($0.id) }) {
                 Button(L("action.open", "打开")) { NSWorkspace.shared.open(file.url) }
                 Button(L("action.quickLook", "快速查看")) { QuickLookService.shared.show([file.url]) }
                 Button(L("action.openContainingFolder", "打开所在文件夹")) { model.openContainingFolder(of: file.url) }
@@ -563,13 +615,18 @@ struct StorageCleanupView: View {
                 Button(L("cleanup.ignoreFile", "忽略此文件")) { store.ignore(file.url) }
                 Button(L("cleanup.ignoreFolder", "忽略所在文件夹")) { store.ignore(file.url.deletingLastPathComponent()) }
                 Divider()
-                Button(L("action.moveToTrash", "移到废纸篓"), role: .destructive) { store.requestTrash(ids) }.disabled(store.busy || store.scanNeedsRefresh)
+                Button(L("action.moveToTrash", "移到废纸篓"), role: .destructive) {
+                    store.requestTrash(page.contextTargets(ids, in: store.selection))
+                }.disabled(store.busy || store.scanNeedsRefresh)
             }
         } primaryAction: { ids in
-            if let file = store.result.files.first(where: { ids.contains($0.id) }) { NSWorkspace.shared.open(file.url) }
+            if let file = store.display.rows.first(where: { ids.contains($0.id) }) { NSWorkspace.shared.open(file.url) }
         }
         .background(TableDoubleClickInstaller { table in
-            TableDiagnostics.installDoubleClick(on: table) { row in
+            selectionTable.view = table
+            TableDiagnostics.installDoubleClick(on: table, afterClick: { table in
+                CleanupPageSelection.finishClick(in: table, rows: store.display.rows, selection: $store.selection)
+            }) { row in
                 guard !store.busy, store.display.rows.indices.contains(row),
                       let item = FileItem(url: store.display.rows[row].url, resourceKeys: FileSystemService.resourceKeys, showHidden: true) else { return }
                 model.activate(item)
@@ -610,28 +667,24 @@ struct StorageCleanupView: View {
     }
 
     private var selectionSummary: some View {
-        Text(L("cleanup.selectionSummary", "已选 %d 项 · %@", store.selection.count, FileItem.formatSize(store.selectedBytes)))
+        Text(L("cleanup.selectionSummary", "已选 %d 项 · %@", store.selectedCount, FileItem.formatSize(store.selectedBytes)))
             .font(.caption.weight(.medium)).monospacedDigit().fixedSize()
     }
 
     private var selectionActions: some View {
-        HStack(spacing: 12) {
-            if store.selection.isEmpty {
-                Button(L("wechat.selectAll", "全选筛选结果")) { store.selectAll() }.disabled(store.display.filtered.isEmpty || store.scanNeedsRefresh)
-            } else {
-                Button(L("wechat.clearSelection", "清除选择")) { store.selection = [] }
-            }
-        }.buttonStyle(.link).disabled(store.busy)
+        let canSelectPage = !store.scanNeedsRefresh && store.selectedCount < store.display.rows.count
+        return CleanupSelectionActions(canSelectPage: canSelectPage, selection: $store.selection, selectPage: store.selectAll)
+            .disabled(store.busy)
     }
 
     @ViewBuilder
     private var pageActions: some View {
         if store.display.pages > 1 {
             HStack(spacing: 8) {
-                Button { store.rebuild(page: store.display.page - 1) } label: { Image(systemName: "chevron.left") }
+                Button { store.goToPage(store.display.page - 1) } label: { Image(systemName: "chevron.left") }
                     .leafHelp(L("wechat.pagePrev", "上一页")).disabled(store.busy || store.display.page == 0)
                 Text("\(store.display.page + 1) / \(store.display.pages)").font(.caption).monospacedDigit()
-                Button { store.rebuild(page: store.display.page + 1) } label: { Image(systemName: "chevron.right") }
+                Button { store.goToPage(store.display.page + 1) } label: { Image(systemName: "chevron.right") }
                     .leafHelp(L("wechat.pageNext", "下一页")).disabled(store.busy || store.display.page + 1 >= store.display.pages)
             }
         }

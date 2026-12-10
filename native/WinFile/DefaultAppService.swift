@@ -34,6 +34,13 @@ final class DefaultAppService: ObservableObject {
         }
     }
 
+    /// The explicit LeafFiles preference used by compact file rows. The image
+    /// loader checks the app on disk off the main actor before using its icon.
+    func customApplication(for url: URL) -> URL? {
+        guard let ext = FileAssociations.key(for: url), let path = FileAssociations.shared.map[ext] else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
     /// 该文件会用哪个应用打开。
     /// 顺序：WinFile 内自定义设置 → 系统默认。
     func defaultApplication(for url: URL) -> URL? {

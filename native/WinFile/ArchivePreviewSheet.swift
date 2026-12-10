@@ -1,5 +1,4 @@
 import AppKit
-import Quartz
 import SwiftUI
 
 struct ArchivePreviewSheet: View {
@@ -346,7 +345,7 @@ struct ArchivePreviewSheet: View {
             }
             Divider().opacity(0.5)
             if let preview = model.preview {
-                ArchiveQuickLookView(url: preview.url).frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmbeddedQuickLook(url: preview.url, autostarts: false).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.isPreparing {
                 InterfaceStateView(symbol: "doc", title: L("archive.preview.preparing", "正在准备预览…"), detail: "", loading: true)
                 Button(L("button.cancel", "取消")) { model.clearPreview() }
@@ -413,16 +412,4 @@ struct ArchivePreviewSheet: View {
         let archive = request.archive
         DispatchQueue.main.async { browser.extractArchives([archive], to: directory, createFolder: createFolder) }
     }
-}
-
-private struct ArchiveQuickLookView: NSViewRepresentable {
-    let url: URL
-    func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal)!
-        view.autostarts = false
-        view.previewItem = url as NSURL
-        return view
-    }
-    func updateNSView(_ view: QLPreviewView, context: Context) { view.previewItem = url as NSURL }
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.previewItem = nil; view.close() }
 }

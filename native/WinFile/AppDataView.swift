@@ -172,7 +172,7 @@ struct AppDataCard: View {
                 Button(L("appData.openApp", "打开应用")) { NSWorkspace.shared.open(appURL) }
             }
             Button(L("action.reveal", "在访达中显示")) {
-                NSWorkspace.shared.activateFileViewerSelecting([item.dataURL])
+                FinderIntegration.revealInFinder([item.dataURL])
             }
             Divider()
             Button(L("action.copyPath", "复制完整路径")) {

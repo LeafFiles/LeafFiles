@@ -87,6 +87,34 @@ struct SplitTransferActions: View {
     }
 }
 
+struct MultiPaneTransferActions: View {
+    @ObservedObject var source: BrowserModel
+    let targets: [WinFileTab]
+
+    var body: some View {
+        if source.transferDirectory != nil, !source.selectedIDs.isEmpty {
+            Divider()
+            HStack(spacing: 8) {
+                Text(L("split.selectedCount", "已选 %d 项", source.selectedIDs.count))
+                Spacer(minLength: 0)
+                Menu(L("split.copyTo", "复制到…")) {
+                    ForEach(targets) { tab in destination(tab, mode: .copy) }
+                }
+                Menu(L("split.moveTo", "移动到…")) {
+                    ForEach(targets) { tab in destination(tab, mode: .move) }
+                }
+            }
+            .controlSize(.small).font(.callout)
+            .padding(.horizontal, 10).padding(.vertical, 6).background(InterfaceStyle.chrome)
+        }
+    }
+
+    private func destination(_ tab: WinFileTab, mode: FSEngine.TransferMode) -> some View {
+        Button(tab.pathDescription) { source.transferSelection(to: tab.model, mode: mode) }
+            .disabled(!source.canTransferSelection(to: tab.model))
+    }
+}
+
 /// Switching layout keeps the same native tab hosts in place.
 struct BrowserPaneSplit<First: View, Second: View>: View {
     let axis: BrowserSplitAxis
@@ -95,6 +123,7 @@ struct BrowserPaneSplit<First: View, Second: View>: View {
     @State private var horizontalRatio: CGFloat = 0.5
     @State private var verticalRatio: CGFloat = 0.5
     @State private var dragStart: CGFloat?
+    @Namespace private var coordinateSpace
     private let divider: CGFloat = 8
 
     var body: some View {
@@ -114,7 +143,7 @@ struct BrowserPaneSplit<First: View, Second: View>: View {
                 }
                 .frame(width: horizontal ? divider : nil, height: horizontal ? nil : divider)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("paneSplit"))
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpace))
                     .onChanged { value in
                         guard span > 0 else { return }
                         if dragStart == nil { dragStart = firstSize }
@@ -131,7 +160,7 @@ struct BrowserPaneSplit<First: View, Second: View>: View {
                 }
                 second.frame(width: horizontal ? span - firstSize : nil, height: horizontal ? nil : span - firstSize)
             }
-            .coordinateSpace(name: "paneSplit")
+            .coordinateSpace(name: coordinateSpace)
         }
     }
 }

@@ -74,7 +74,7 @@ struct FileKeyboardShortcuts: NSViewRepresentable {
                 }
                 guard model.showsFileList || model.isCleanupView || model.isAndroidPath else { return event }
                 if isSelectAll {
-                    model.selectAll()
+                    if !event.isARepeat { model.selectAll() }
                     return nil
                 }
                 if let action = FileKeyboardShortcuts.fileAction(keyCode: event.keyCode,

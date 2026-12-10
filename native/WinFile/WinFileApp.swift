@@ -158,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 必须在窗口创建前设置，因此放在 willFinishLaunching（而非 didFinish）。
         NSWindow.allowsAutomaticWindowTabbing = false
         ExternalFileRequests.shared.collectFiles = { FileShelfPanel.shared.collectFiles($0) }
+        ExternalFileRequests.shared.registerRevealHandler()
         NSApp.servicesProvider = ExternalFileRequests.shared
         // 应用级设置可能被 SwiftUI 在创建窗口时覆盖，因此再加一道窗口级保险
         installTabbingGuard()
@@ -409,7 +410,7 @@ struct WinFileCommands: Commands {
                 if let model { model.showFinderInfo(for: model.selectedItems) }
             }
             .keyboardShortcut("i", modifiers: .command)
-            .disabled(model?.selectedItems.first?.url.isFileURL != true || NSApp.keyWindow?.attachedSheet != nil)
+            .disabled(model?.canShowFinderInfoForSelection != true || NSApp.keyWindow?.attachedSheet != nil)
 
             Button(WLocalizedString("menu.newTab", comment: "在新窗口中打开")) {
                 if let url = model?.currentDirectory {
@@ -535,7 +536,7 @@ struct WinFileCommands: Commands {
                 NSWorkspace.shared.open(TabDiagnostics.liveURL)
             }
             Button(L("menu.revealDiagnostics", "在访达中显示日志")) {
-                NSWorkspace.shared.activateFileViewerSelecting([TabDiagnostics.liveURL])
+                FinderIntegration.revealInFinder([TabDiagnostics.liveURL])
             }
         }
     }

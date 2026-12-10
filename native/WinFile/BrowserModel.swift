@@ -520,16 +520,22 @@ final class BrowserModel: ObservableObject {
     var selectedItems: [FileItem] {
         if let store = activeStorageCleanup { return store.selectedFiles.compactMap { FileItem(url: $0.url, resourceKeys: FileSystemService.resourceKeys, showHidden: true) } }
         if isWeChatAttachmentsView { return weChatCleanup.selectedFiles.map { FileItem(weChatFile: $0) } }
-        if isQQReceivedFilesView { return [] }
-        return displayedItems.filter { selectedIDs.contains($0.id) }
+        guard !isQQReceivedFilesView, !fileSelectedIDs.isEmpty else { return [] }
+        return displayedItems.filter { fileSelectedIDs.contains($0.id) }
     }
 
-    /// 选中数量。
-    ///
-    /// 界面各处统一用它取数：此前状态栏用 selectedIDs.count、检查器用
-    /// selectedItems.count，两者在 Table 高亮与模型状态短暂不同步时会显示
-    /// 不同数字（用户实测遇到 14 与 16 并存）。统一后不会再有这种矛盾。
-    var selectedCount: Int { selectedItems.count }
+    /// Use the cleanup page's selection snapshot without reading live file metadata.
+    var selectedCount: Int {
+        if let store = activeStorageCleanup { return store.selectedCount }
+        if isWeChatAttachmentsView { return weChatCleanup.selectedCount }
+        return selectedItems.count
+    }
+
+    var canShowFinderInfoForSelection: Bool {
+        if isCleanupView { return selectedCount > 0 }
+        guard !fileSelectedIDs.isEmpty else { return false }
+        return displayedItems.first { fileSelectedIDs.contains($0.id) }?.url.isFileURL == true
+    }
 
     var effectiveDirectory: URL? {
         currentDirectory ?? engine.authorizedRoots.first
@@ -1780,18 +1786,6 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    @discardableResult
-    func eject(_ drive: DriveInfo) -> Bool {
-        let ok = PlacesService.eject(drive)
-        if ok {
-            statusMessage = L("status.ejected", "已弹出「%@」", drive.name)
-            loadThisPC()
-        } else {
-            errorMessage = L("error.ejectFailed", "无法弹出「%@」", drive.name)
-        }
-        return ok
-    }
-
     func ejectVolume(at url: URL, name: String) {
         do {
             try NSWorkspace.shared.unmountAndEjectDevice(at: url)
@@ -2048,8 +2042,9 @@ final class BrowserModel: ObservableObject {
 
     func selectAll() {
         if let store = activeStorageCleanup { store.selectAll(); return }
+        if isWeChatAttachmentsView { weChatCleanup.selectAll(); return }
         guard !isQQReceivedFilesView else { return }
-        selectedIDs = isWeChatAttachmentsView ? Set(weChatCleanup.visibleFiles.map(\.id)) : Set(displayedItems.map(\.id))
+        selectedIDs = Set(displayedItems.map(\.id))
     }
 
     func clearSelection() {
@@ -2636,7 +2631,9 @@ final class BrowserModel: ObservableObject {
     }
 
     var selectionSummary: String {
-        selectionSummary(for: selectedItems)
+        if let store = activeStorageCleanup { return store.selectedCount == 0 ? "" : FileItem.formatSize(store.selectedBytes) }
+        if isWeChatAttachmentsView { return weChatCleanup.selectedCount == 0 ? "" : FileItem.formatSize(weChatCleanup.selectedSize) }
+        return selectionSummary(for: selectedItems)
     }
 
     func selectionSummary(for selected: [FileItem]) -> String {

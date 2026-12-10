@@ -76,7 +76,7 @@ struct FileShelfArchiveActions: View {
                     .accessibilityIdentifier("shelf.zip")
             }
             if let url = archive.result {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                Button { FinderIntegration.revealInFinder([url]) } label: {
                     Label(L("shelf.zip.reveal", "显示压缩包"), systemImage: "magnifyingglass")
                 }.fileShelfButtonHelp(L("shelf.zip.reveal", "显示压缩包"))
             }

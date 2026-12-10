@@ -34,7 +34,7 @@ final class WeChatCleanupModel: ObservableObject {
     /// 分页把一次 diff 压到 200 行，从规模上规避该问题。
     static let pageSize = 200
 
-    @Published private(set) var result = WeChatScanResult() { didSet { apply() } }
+    @Published private(set) var result = WeChatScanResult() { didSet { updateScanResults() } }
     @Published private(set) var isScanning = false
     @Published private(set) var isCleaning = false
     @Published private(set) var cleaningCompleted = 0
@@ -57,25 +57,38 @@ final class WeChatCleanupModel: ObservableObject {
     struct Display: Equatable {
         var sortState = SortState()
         var visibleFiles: [WeChatFile] = []   // 全量筛选+排序（跨页）
+        var matchingSize: Int64 = 0
         var page = 0                          // 当前页（0 基）
         var pagedFiles: [WeChatFile] = []     // 当前页的行（表格只渲染这些）
     }
 
-    @Published private(set) var display = Display()
+    @Published private(set) var display = Display() {
+        didSet {
+            if !selection.isEmpty { updateSelection(oldValue.page == display.page ? selection : []) }
+            clearTrashConfirmation()
+        }
+    }
 
     var sortState: SortState { display.sortState }
     var visibleFiles: [WeChatFile] { display.visibleFiles }
     var page: Int { display.page }
     var pagedFiles: [WeChatFile] { display.pagedFiles }
 
-    /// 筛选结果缓存（选中项统计复用，避免每帧全量过滤）
-    private var filteredCache: [WeChatFile] = []
     /// 批量修改筛选条件时挂起重算，最后只重算一次
     private var suspendRebuild = false
     @Published private(set) var scanProgress = WeChatScanProgress()
     var accounts: [String] { Array(Set(result.files.map(\.accountID))).sorted() }
     var months: [String] { Array(Set(result.files.map(\.month))).sorted(by: >) }
-    @Published var selection: Set<String> = []
+    @Published private var selected = CleanupSelection<WeChatFile>()
+    var selection: Set<String> {
+        get { selected.ids }
+        set {
+            guard newValue != selected.ids else { return }
+            updateSelection(newValue)
+            clearTrashConfirmation()
+        }
+    }
+    private(set) var totalSize: Int64 = 0
     @Published var message: String?
     @Published var confirmsTrash = false
     private(set) var pendingTrashFiles: [WeChatFile] = []
@@ -103,7 +116,7 @@ final class WeChatCleanupModel: ObservableObject {
         self.result = initialResult
         hasScanned = !initialResult.roots.isEmpty
         self.customRoots = customRoots ?? (UserDefaults.standard.stringArray(forKey: Self.rootsKey) ?? []).map { URL(fileURLWithPath: $0) }
-        apply()
+        updateScanResults()
     }
 
     deinit { scanTask?.cancel(); cleaningTask?.cancel() }
@@ -136,9 +149,14 @@ final class WeChatCleanupModel: ObservableObject {
 
     /// 筛选条件变化：清空选择、回到第一页，再重算
     private func filtersChanged() {
-        selection = []
+        discardPendingTrash()
         guard !suspendRebuild else { return }
         apply(resetPage: true)
+    }
+
+    private func updateScanResults() {
+        totalSize = result.files.reduce(0) { $0 + $1.size }
+        apply()
     }
 
     /// 重算筛选、排序、分页并一次性提交。
@@ -148,7 +166,7 @@ final class WeChatCleanupModel: ObservableObject {
         if !resetPage { next.page = display.page }
 
         let filtered = applyFilters()
-        filteredCache = filtered
+        next.matchingSize = filtered.reduce(0) { $0 + $1.size }
         next.visibleFiles = sortedFiles(filtered, using: next.sortState)
 
         let pages = max(1, (next.visibleFiles.count + Self.pageSize - 1) / Self.pageSize)
@@ -221,13 +239,18 @@ final class WeChatCleanupModel: ObservableObject {
     // MARK: - 统计
 
     var matchingCount: Int { visibleFiles.count }
-    var matchingSize: Int64 { visibleFiles.reduce(0) { $0 + $1.size } }
-    var selectedFiles: [WeChatFile] {
-        guard !selection.isEmpty else { return [] }
-        return filteredCache.filter { selection.contains($0.id) }
+    var matchingSize: Int64 { display.matchingSize }
+    private func updateSelection(_ ids: Set<String>) {
+        selected = CleanupSelection(in: pagedFiles, matching: ids, size: \.size)
     }
-    var selectedSize: Int64 { selectedFiles.reduce(0) { $0 + $1.size } }
-    var totalSize: Int64 { result.files.reduce(0) { $0 + $1.size } }
+    var selectedFiles: [WeChatFile] { selected.files }
+    var selectedCount: Int { selected.files.count }
+    var selectedSize: Int64 { selected.bytes }
+
+    func selectAll() {
+        guard !isScanning, !isCleaning else { return }
+        selection = Set(pagedFiles.lazy.map(\.id))
+    }
 
     struct UsageBucket: Identifiable {
         let id: String
@@ -301,7 +324,8 @@ final class WeChatCleanupModel: ObservableObject {
 
     func selectForContextMenu(_ ids: Set<String>) {
         // AppKit preserves an existing multi-selection when its row is right-clicked.
-        let valid = Set(filteredCache.map(\.id)).intersection(ids)
+        guard !ids.isEmpty, !ids.isSubset(of: selection) else { return }
+        let valid = CleanupPageSelection(pagedFiles).visible(in: ids)
         if !valid.isEmpty, !valid.isSubset(of: selection) { selection = valid }
     }
 
@@ -313,7 +337,13 @@ final class WeChatCleanupModel: ObservableObject {
 
     func discardPendingTrash() {
         guard !isCleaning else { return }
-        selection = []; pendingTrashFiles = []; confirmsTrash = false
+        selection = []
+        clearTrashConfirmation()
+    }
+
+    private func clearTrashConfirmation() {
+        pendingTrashFiles = []
+        if confirmsTrash { confirmsTrash = false }
     }
 
     @discardableResult
@@ -350,7 +380,7 @@ final class WeChatCleanupModel: ObservableObject {
         if !expanding { candidateLimit = 20_000; entryLimit = 200_000 }
         let candidateLimit = candidateLimit, entryLimit = entryLimit
         isScanning = true
-        selection = []
+        discardPendingTrash()
         message = nil
         scanProgress = WeChatScanProgress()
         let id = UUID()
@@ -389,8 +419,10 @@ final class WeChatCleanupModel: ObservableObject {
         isScanning = false
     }
 
-    func clean(_ confirmedFiles: [WeChatFile]) {
-        guard !isCleaning, !isScanning, !confirmedFiles.isEmpty else { return }
+    func clean() {
+        guard !isCleaning, !isScanning, !pendingTrashFiles.isEmpty else { return }
+        let confirmedFiles = pendingTrashFiles
+        pendingTrashFiles = []
         isCleaning = true
         message = nil; cleaningCompleted = 0; cleaningTotal = confirmedFiles.count; isStoppingCleanup = false
         cleaningTask = Task { [weak self] in
@@ -409,7 +441,6 @@ final class WeChatCleanupModel: ObservableObject {
             let outcome = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self else { return }
             self.result.files.removeAll { outcome.removed.contains($0.id) }
-            self.selection.subtract(outcome.removed)
             self.isCleaning = false; self.isStoppingCleanup = false; self.cleaningTask = nil
             self.message = L("wechat.cleaned", "已移到废纸篓 %d 项；跳过或失败 %d 项。", outcome.removed.count, outcome.failures.count)
                 + (outcome.cancelled ? "\n" + L("cleanup.cancelled", "已取消，结果不完整。") : "")

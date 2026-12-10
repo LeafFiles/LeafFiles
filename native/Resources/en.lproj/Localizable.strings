@@ -516,7 +516,7 @@
 "wechat.empty" = "No attachments found. Choose your WeChat data folder, or check permissions for unreadable locations.";
 "wechat.noMatch" = "No files match these filters.";
 "wechat.summary" = "%d files (%@), %d matching";
-"wechat.selectAll" = "Select All Matches";
+"cleanup.selectPage" = "Select All on This Page";
 "wechat.trashSelection" = "Clean %d Selected (%@)";
 "wechat.changed" = "Skipped changed or inaccessible file: %@";
 "wechat.cleaned" = "Moved %d files to Trash; %d skipped or failed.";
@@ -894,8 +894,8 @@
 "tabs.closeActive.detail" = "Close the current tab, “%@” (⌘W).";
 "tabs.closeLast.detail" = "Close “%@” and open Home in a new tab.";
 "tabs.all.detail" = "Switch tabs, pin or unpin the current tab, or reopen a closed tab.";
-"tabs.split.open.detail" = "View two tabs side by side or one above the other.";
-"tabs.split.close.detail" = "Return to a single pane and keep both tabs open.";
+"tabs.split.open.detail" = "View up to four tabs at once.";
+"tabs.split.close.detail" = "Return to a single pane and keep the tabs open.";
 "tabs.split.orientation.detail" = "Current layout is %@. Click to switch the arrangement.";
 "tabs.split.actions.detail" = "Save this pair of folders or compare their contents.";
 "layout.switchDetails" = "Switch to List View";
@@ -1039,7 +1039,7 @@
 "cleanup.title" = "Storage cleanup";
 "cleanup.trashNote" = "Moving to Trash does not free disk space immediately. Press ⌘Z to undo successful moves. Disk usage is estimated because APFS may share blocks.";
 "cleanup.unignore" = "Remove exclusion";
-"wechat.clearSelection" = "Clear selection";
+"cleanup.clearSelection" = "Clear Selection";
 
 /* General storage cleanup */
 "cleanup.scanScope" = "Scan scope";
@@ -1731,3 +1731,17 @@
 "shelf.collection.renameTitle" = "Rename Collection";
 "shelf.collection.name" = "Collection Name";
 "shelf.collection.fromSelection" = "New Collection from Selection…";
+
+"drive.ejectNamed" = "Eject “%@”";
+"split.copyTo" = "Copy To…";
+"split.moveTo" = "Move To…";
+"split.addNew" = "Add a New Tab to Split View";
+"split.addExisting" = "Add an Existing Tab to Split View";
+"split.addTab" = "Add to Split View";
+"split.removeTab" = "Remove Tab from Split View";
+"split.show" = "Return to Split View";
+"split.rotate" = "Change Split Arrangement";
+"settings.finder.section" = "System Integration";
+"settings.finder.toggle" = "Open folders and handle “Show in Finder” with LeafFiles";
+"settings.finder.hint" = "Reopen the apps you use to show files after changing this setting. Apps that call Finder directly still use Finder.";
+"settings.finder.error" = "Could Not Change System File Viewer Settings";

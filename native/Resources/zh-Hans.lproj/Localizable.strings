@@ -534,7 +534,7 @@
 "wechat.empty" = "未发现可清理的附件。可手动选择微信数据目录；无法读取的位置请检查访问权限。";
 "wechat.noMatch" = "没有符合筛选条件的文件。";
 "wechat.summary" = "共 %d 项（%@），筛选后 %d 项";
-"wechat.selectAll" = "全选筛选结果";
+"cleanup.selectPage" = "全选本页";
 "wechat.trashSelection" = "清理所选 %d 项（%@）";
 "wechat.changed" = "文件已变化或不可访问，已跳过：%@";
 "wechat.cleaned" = "已移到废纸篓 %d 项；跳过或失败 %d 项。";
@@ -912,8 +912,8 @@
 "tabs.closeActive.detail" = "关闭当前标签页「%@」（⌘W）。";
 "tabs.closeLast.detail" = "关闭「%@」，并在新标签页打开主页。";
 "tabs.all.detail" = "切换标签页，或管理固定和最近关闭的标签页。";
-"tabs.split.open.detail" = "选择左右或上下分屏，同时查看两个标签页。";
-"tabs.split.close.detail" = "回到单栏浏览，保留两个标签页。";
+"tabs.split.open.detail" = "同时查看两个至四个标签页。";
+"tabs.split.close.detail" = "回到单栏浏览，保留已打开的标签页。";
 "tabs.split.orientation.detail" = "当前为%@。点按可改变两栏的排列方向。";
 "tabs.split.actions.detail" = "保存或比较两栏打开的本地文件夹。";
 "layout.switchDetails" = "切换为列表视图";
@@ -1057,7 +1057,7 @@
 "cleanup.title" = "空间清理";
 "cleanup.trashNote" = "移到废纸篓不会立即释放磁盘空间；可用 ⌘Z 撤销成功的移动。占用受 APFS 共享块影响，仅作估算。";
 "cleanup.unignore" = "取消忽略";
-"wechat.clearSelection" = "清除选择";
+"cleanup.clearSelection" = "清除选择";
 
 /* General storage cleanup */
 "cleanup.scanScope" = "本次扫描";
@@ -1749,3 +1749,17 @@
 "shelf.collection.renameTitle" = "重命名分组";
 "shelf.collection.name" = "分组名称";
 "shelf.collection.fromSelection" = "从所选项目新建分组…";
+
+"drive.ejectNamed" = "弹出「%@」";
+"split.copyTo" = "复制到…";
+"split.moveTo" = "移动到…";
+"split.addNew" = "新建标签页并加入分屏";
+"split.addExisting" = "将已有标签页加入分屏";
+"split.addTab" = "加入分屏";
+"split.removeTab" = "从分屏移除标签页";
+"split.show" = "返回分屏";
+"split.rotate" = "切换分屏排列";
+"settings.finder.section" = "系统集成";
+"settings.finder.toggle" = "用 LeafFiles 打开文件夹和处理「在访达中显示」";
+"settings.finder.hint" = "更改后请重新打开发起操作的应用。直接调用访达的应用仍会使用访达。";
+"settings.finder.error" = "无法更改系统文件浏览设置";

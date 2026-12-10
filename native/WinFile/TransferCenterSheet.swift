@@ -81,7 +81,7 @@ private struct TransferJobRow: View {
                         ForEach(Array(job.work.urls.enumerated()), id: \.offset) { _, url in Text(url.path) }
                         if let result = job.outcome {
                             ForEach(result.completed, id: \.path) { url in
-                                Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                                Button { FinderIntegration.revealInFinder([url]) } label: {
                                     Label(url.path, systemImage: "checkmark.circle")
                                 }.buttonStyle(.link)
                             }

@@ -16,6 +16,7 @@ CORE=(
   "$SRC/Localization.swift"
   "$SRC/NativeMenuLocalization.swift"
   "$SRC/ExternalFileRequests.swift"
+  "$SRC/FinderIntegration.swift"
   "$SRC/BrowserWindowCommands.swift"
   "$SRC/WindowBridge.swift"
   "$SRC/InterfaceStyle.swift"

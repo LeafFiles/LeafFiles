@@ -36,10 +36,13 @@ final class QuickLookService: NSResponder, QLPreviewPanelDataSource {
 struct EmbeddedQuickLook: NSViewRepresentable {
     let url: URL
     var style: QLPreviewViewStyle = .normal
+    var autostarts = true
 
     func makeNSView(context: Context) -> QLPreviewView {
         let view = QLPreviewView(frame: .zero, style: style)!
-        if style == .compact { view.autostarts = false }
+        // SwiftUI can dismantle the preview after its window has closed.
+        view.shouldCloseWithWindow = false
+        view.autostarts = autostarts
         view.previewItem = url as NSURL
         return view
     }
@@ -49,7 +52,6 @@ struct EmbeddedQuickLook: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) {
-        view.previewItem = nil
         view.close()
     }
 }

@@ -54,8 +54,17 @@ final class TabManager: ObservableObject {
     private static let liveManagers = NSHashTable<TabManager>.weakObjects()
     static var allModels: [BrowserModel] { liveManagers.allObjects.flatMap { $0.tabs.map(\.model) } }
 
-    @Published private(set) var tabs: [WinFileTab] = []
-    @Published private(set) var activeID: UUID?
+    @Published private(set) var tabs: [WinFileTab] = [] {
+        didSet {
+            let live = Set(tabs.map(\.id))
+            if splitTabIDs.contains(where: { !live.contains($0) }) {
+                setSplitTabs(splitTabIDs.filter(live.contains))
+            }
+        }
+    }
+    @Published private(set) var activeID: UUID? {
+        didSet { if activeID != oldValue { updateVisibleSplitTabs() } }
+    }
     /// Window-local settings page; browsing tabs and split state remain intact.
     @Published var isShowingSettings = false
     @Published var showsShelfGuide = false
@@ -68,10 +77,29 @@ final class TabManager: ObservableObject {
     }
     private var additionalVisibleIDs: Set<UUID> = []
 
-    func setAdditionalVisibleTabs(_ ids: Set<UUID>) {
+    static let maximumSplitTabs = 4
+    @Published private(set) var splitTabIDs: [UUID] = []
+
+    var splitTabs: [WinFileTab] { splitTabIDs.compactMap { id in tabs.first { $0.id == id } } }
+    var isSplitDisplayed: Bool { activeID.map(splitTabIDs.contains) ?? false }
+
+    func setSplitTabs(_ ids: [UUID]) {
+        var unique = Set<UUID>()
+        let live = Set(tabs.map(\.id))
+        let valid = ids.filter { live.contains($0) && unique.insert($0).inserted }
+        splitTabIDs = valid.count >= 2 ? Array(valid.prefix(Self.maximumSplitTabs)) : []
+        updateVisibleSplitTabs()
+    }
+
+    private func updateVisibleSplitTabs() {
+        setAdditionalVisibleTabs(isSplitDisplayed ? Set(splitTabIDs) : [])
+    }
+
+    private func setAdditionalVisibleTabs(_ ids: Set<UUID>) {
         let previous = additionalVisibleIDs
-        additionalVisibleIDs = ids.intersection(Set(tabs.map(\.id)))
-        for tab in tabs where additionalVisibleIDs.contains(tab.id) { tab.model.resumeReadOnlyResults() }
+        guard ids != previous else { return }
+        additionalVisibleIDs = ids
+        for tab in tabs where ids.contains(tab.id) && !previous.contains(tab.id) { tab.model.resumeReadOnlyResults() }
         for tab in tabs where previous.contains(tab.id) && !additionalVisibleIDs.contains(tab.id) && tab.id != activeID {
             tab.model.stopWatchingDirectory()
         }
@@ -281,9 +309,10 @@ final class TabManager: ObservableObject {
             activeID = replacement.id
             return
         }
+        let nextSplitTab = splitTabIDs.contains(tab.id) ? splitTabIDs.first(where: { $0 != tab.id }) : nil
         tabs.remove(at: index)
         if activeID == tab.id {
-            activeID = tabs[min(index, tabs.count - 1)].id
+            activeID = nextSplitTab ?? tabs[min(index, tabs.count - 1)].id
         }
     }
 
@@ -381,18 +410,21 @@ final class TabManager: ObservableObject {
         saved.apply(to: tab.model)
     }
 
-    func visibleTabs(width: CGFloat, excluding: Set<UUID> = [], preferred: UUID? = nil,
-                     itemWidth: CGFloat = 160) -> [WinFileTab] {
-        let candidates = tabs.filter { !excluding.contains($0.id) }
-        guard !candidates.isEmpty else { return [] }
-        let capacity = max(1, Int(max(0, width - 84) / max(1, itemWidth)))
-        var visible = Array(candidates.prefix(capacity))
-        let priorityID = candidates.contains(where: { $0.id == activeID }) ? activeID : preferred
-        if !visible.contains(where: { $0.id == priorityID }),
-           let priority = candidates.first(where: { $0.id == priorityID }) {
-            visible[visible.count - 1] = priority
+    /// Keep the tab strip to three rows, reserving space for controls in the first row.
+    func tabStripRows(width: CGFloat, controlsWidth: CGFloat, itemWidth: CGFloat = 136) -> [[WinFileTab]] {
+        let columns = max(1, Int(width / itemWidth))
+        let firstRow = max(1, Int((width - controlsWidth) / itemWidth))
+        let capacity = firstRow + 2 * columns
+        let active = activeTab.id
+        let group = isSplitDisplayed ? splitTabIDs.filter { $0 != active } : []
+        let priority = Set([active] + group.prefix(capacity - 1))
+        let ordinary = Set(tabs.lazy.filter { !priority.contains($0.id) }.prefix(capacity - priority.count).map(\.id))
+        let visible = tabs.filter { priority.contains($0.id) || ordinary.contains($0.id) }
+        var rows = [Array(visible.prefix(firstRow))]
+        for start in stride(from: firstRow, to: visible.count, by: columns) {
+            rows.append(Array(visible[start..<min(start + columns, visible.count)]))
         }
-        return visible
+        return rows
     }
 }
 

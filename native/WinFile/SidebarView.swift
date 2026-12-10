@@ -235,8 +235,15 @@ struct SidebarView: View {
             navigationLabel(L("view.appData", "应用数据"), symbol: "shippingbox", destination: .appData)
 
             ForEach(engine.volumes) { volume in
-                navigationLabel(volume.name, symbol: volume.symbol, destination: .folder(volume.url))
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    navigationLabel(volume.name, symbol: volume.symbol, destination: .folder(volume.url))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if volume.isEjectable {
+                        VolumeEjectButton(name: volume.name) { model.ejectVolume(at: volume.url, name: volume.name) }
+                    }
+                }
+                    .tag(SidebarSelection.folder(volume.url))
                     .leafHelp(volume.url.path)
                     .contextMenu {
                         if volume.isEjectable {
@@ -316,7 +323,7 @@ struct SidebarView: View {
                 Button(L("sidebar.favorite.reset", "恢复文件夹名称")) { engine.setFavoriteName(nil, for: url) }
             }
             Button(WLocalizedString("action.reveal", comment: "在访达中显示")) {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+                FinderIntegration.revealInFinder([url])
             }
             .disabled(unavailable)
             Divider()

@@ -283,6 +283,20 @@ enum TabSmokeTest {
         check("关闭再打开文档浏览后保留展开分支与选中的 PDF", previewMatches(groups[1].appendingPathComponent("2.pdf")))
         if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
 
+        // Close the window before SwiftUI dismantles the mounted Quick Look view.
+        let previewWindow = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 480, height: 360),
+                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        previewWindow.isReleasedWhenClosed = false
+        let pdf = groups[1].appendingPathComponent("2.pdf")
+        previewWindow.contentView = NSHostingView(rootView: EmbeddedQuickLook(url: pdf))
+        previewWindow.orderFront(nil)
+        await pump(0.5)
+        check("关闭窗口前已挂载 Quick Look 预览", previewURL(previewWindow.contentView) == pdf)
+        previewWindow.close()
+        previewWindow.contentView = nil
+        await pump(0.3)
+        check("关闭带 Quick Look 预览的窗口后应用仍可运行", !previewWindow.isVisible)
+
         let hotkey = GlobalFileSearch.shared
         let shortcutKeys = ["GlobalFileSearch.enabled", "GlobalFileSearch.shortcut"]
         let oldPreferences = shortcutKeys.map { defaults.object(forKey: $0) }

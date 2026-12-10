@@ -6,6 +6,9 @@ struct SettingsView: View {
     @ObservedObject var engine: FSEngine
     @State private var chooseStartFolder = false
     @State private var chooseFavorites = false
+    @State private var usesLeafFilesForFinder = false
+    @State private var isChangingFinderIntegration = false
+    @State private var finderIntegrationError: String?
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var iconPreferences = AppIconPreferences.shared
     @ObservedObject private var shelfPanel = FileShelfPanel.shared
@@ -257,7 +260,46 @@ struct SettingsView: View {
     }
 
     private var associationsSettings: some View {
-        Form { associationsSection }.formStyle(.grouped)
+        Form {
+            Section(L("settings.finder.section", "系统集成")) {
+                Toggle(L("settings.finder.toggle", "用 LeafFiles 打开文件夹和处理「在访达中显示」"),
+                       isOn: Binding(get: { usesLeafFilesForFinder }, set: changeFinderIntegration))
+                    .disabled(isChangingFinderIntegration)
+                    .accessibilityIdentifier("settings.finder.integration")
+                Text(L("settings.finder.hint", "更改后请重新打开发起操作的应用。直接调用访达的应用仍会使用访达。"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            associationsSection
+        }
+        .formStyle(.grouped)
+        .onAppear { usesLeafFilesForFinder = FinderIntegration.isEnabled }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !isChangingFinderIntegration { usesLeafFilesForFinder = FinderIntegration.isEnabled }
+        }
+        .alert(L("settings.finder.error", "无法更改系统文件浏览设置"), isPresented: Binding(
+            get: { finderIntegrationError != nil }, set: { if !$0 { finderIntegrationError = nil } }
+        )) {
+            Button(L("button.ok", "好"), role: .cancel) { finderIntegrationError = nil }
+        } message: {
+            Text(finderIntegrationError ?? "")
+        }
+    }
+
+    private func changeFinderIntegration(_ enabled: Bool) {
+        guard !isChangingFinderIntegration else { return }
+        isChangingFinderIntegration = true
+        Task { @MainActor in
+            defer {
+                usesLeafFilesForFinder = FinderIntegration.isEnabled
+                isChangingFinderIntegration = false
+            }
+            do {
+                try await FinderIntegration.setEnabled(enabled)
+            } catch {
+                finderIntegrationError = error.localizedDescription
+            }
+        }
     }
 
     private var diagnosticsSettings: some View {
@@ -272,7 +314,7 @@ struct SettingsView: View {
                     }
                     Button(L("settings.diagnostics.reveal", "在访达中显示")) {
                         TabDiagnostics.shared.flush()
-                        NSWorkspace.shared.activateFileViewerSelecting([TabDiagnostics.liveURL])
+                        FinderIntegration.revealInFinder([TabDiagnostics.liveURL])
                     }
                     Button(L("settings.diagnostics.clear", "清空日志")) {
                         TabDiagnostics.shared.clearPersistedLog()

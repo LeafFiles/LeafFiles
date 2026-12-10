@@ -246,7 +246,7 @@ private struct FolderTile: View {
             Button(pinned ? L("home.unpin", "从主页取消固定") : L("home.pin", "固定到主页收藏夹"), action: togglePin)
             Divider()
             Button(L("action.reveal", "在访达中显示")) {
-                NSWorkspace.shared.activateFileViewerSelecting([place.url])
+                FinderIntegration.revealInFinder([place.url])
             }
             Button(L("action.copyPath", "复制完整路径")) {
                 let pasteboard = NSPasteboard.general
@@ -318,7 +318,7 @@ private struct RecentRow: View {
         .contextMenu {
             Button(L("action.open", "打开")) { model.openRecent(entry) }
             Button(L("action.reveal", "在访达中显示")) {
-                NSWorkspace.shared.activateFileViewerSelecting([entry.item.url])
+                FinderIntegration.revealInFinder([entry.item.url])
             }
             Button(L("home.openContaining", "打开所在文件夹")) {
                 model.openContainingFolder(of: entry.item)
@@ -463,10 +463,8 @@ private struct DriveCard: View {
                         Text(drive.kindDescription).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    if drive.isEjectable {
-                        Image(systemName: "eject").font(.caption).foregroundStyle(.secondary)
-                    }
                 }
+                .padding(.trailing, drive.isEjectable && !drive.isRoot ? 28 : 0)
                 if drive.showsCapacityBar {
                     GeometryReader { geometry in
                         Capsule().fill(WorkspaceAppearance.ink.opacity(0.13)).overlay(alignment: .leading) {
@@ -486,12 +484,18 @@ private struct DriveCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(LocationCardStyle(hovering: hovering)).onHover { hovering = $0 }.leafHelp(drive.url.path)
+        .overlay(alignment: .topTrailing) {
+            if drive.isEjectable && !drive.isRoot {
+                VolumeEjectButton(name: drive.name) { model.ejectVolume(at: drive.url, name: drive.name) }
+                    .padding(10)
+            }
+        }
         .contextMenu {
             Button(L("action.open", "打开")) { model.selectFolder(drive.url) }
             Button(L("drive.info", "获取信息")) { showInfo = true }
             if drive.isEjectable && !drive.isRoot {
                 Divider()
-                Button(L("drive.eject", "弹出")) { _ = model.eject(drive) }
+                Button(L("drive.eject", "弹出")) { model.ejectVolume(at: drive.url, name: drive.name) }
             }
             Divider()
             Button(L("action.copyPath", "复制完整路径")) {
@@ -500,7 +504,7 @@ private struct DriveCard: View {
                 pasteboard.setString(drive.url.path, forType: .string)
             }
             Button(L("drive.openInFinder", "在访达中打开")) {
-                NSWorkspace.shared.activateFileViewerSelecting([drive.url])
+                FinderIntegration.revealInFinder([drive.url])
             }
         }
         .alert(L("drive.info", "获取信息"), isPresented: $showInfo) {
@@ -515,5 +519,24 @@ private struct DriveCard: View {
             \(L("drive.available", "可用"))：\(drive.freeText)
             """)
         }
+    }
+}
+
+struct VolumeEjectButton: View {
+    let name: String
+    let action: () -> Void
+
+    var body: some View {
+        let title = L("drive.ejectNamed", "弹出「%@」", name)
+        Button(action: action) {
+            Image(systemName: "eject")
+                .font(.caption)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .leafHelp(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("volume.eject")
     }
 }

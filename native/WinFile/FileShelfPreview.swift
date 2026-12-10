@@ -86,7 +86,7 @@ private struct ShelfHoverContent: View {
             Text(url.lastPathComponent).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal, 10).padding(.vertical, 7)
             Divider()
-            EmbeddedQuickLook(url: url, style: .compact)
+            EmbeddedQuickLook(url: url, style: .compact, autostarts: false)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(InterfaceStyle.chrome)

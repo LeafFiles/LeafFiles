@@ -10,12 +10,22 @@ struct FileIconView: View {
     let item: FileItem
     var size: CGFloat = 18
     var isCut: Bool = false
-    /// 观察关联设置：改动后徽标需立即更新（此前依赖 .task(id:)，
-    /// 而 id 不含设置内容，导致改了打开方式要切换目录才生效）
+    var showsApplicationIconInRow = false
     @ObservedObject private var defaultApps = DefaultAppService.shared
     @State private var image: NSImage?
 
+    private struct IconRequest: Equatable {
+        let itemID: String
+        let fileVersion: String
+        let size: CGFloat
+        let preferredApplication: URL?
+    }
+
     var body: some View {
+        let application = showsApplicationIconInRow && item.url.isFileURL && !item.isContainer
+            ? defaultApps.customApplication(for: item.url) : nil
+        let request = IconRequest(itemID: item.id, fileVersion: "\(item.modified?.timeIntervalSince1970 ?? 0)|\(item.size ?? 0)",
+                                  size: size, preferredApplication: application)
         Group {
             if let image {
                 Image(nsImage: image)
@@ -55,9 +65,7 @@ struct FileIconView: View {
                     .offset(x: badgeSize * 0.18, y: badgeSize * 0.18)
             }
         }
-        .task(id: "\(item.id)|\(item.modified?.timeIntervalSince1970 ?? 0)|\(item.size ?? 0)|\(size)") {
-            await loadImage()
-        }
+        .task(id: request) { await loadImage(request) }
     }
 
     /// 右下角徽标：直接同步计算。
@@ -75,7 +83,7 @@ struct FileIconView: View {
     }
 
     /// 加载图标或缩略图
-    private func loadImage() async {
+    private func loadImage(_ request: IconRequest) async {
         // 安卓条目是设备上的路径，本机读不到，用符号图标兜底
         if AndroidURL.isAndroid(item.url) {
             image = nil
@@ -84,10 +92,10 @@ struct FileIconView: View {
 
         // 图片、视频、PDF 在尺寸足够大时显示真实缩略图
         // （视频为封面帧，PDF 为首页渲染图）。
-        // 小尺寸（列表行内 18pt）不生成，用系统图标即可，避免无谓开销。
+        // 18pt 行图标不请求媒体缩略图。
         let wantsThumbnail = item.supportsThumbnail && size >= 32
         if wantsThumbnail {
-            if let thumb = await ThumbnailService.shared.thumbnail(for: item.url, size: size, version: "\(item.modified?.timeIntervalSince1970 ?? 0)|\(item.size ?? 0)").image {
+            if let thumb = await ThumbnailService.shared.thumbnail(for: item.url, size: size, version: request.fileVersion).image {
                 guard !Task.isCancelled else { return }
                 image = thumb
                 return
@@ -96,9 +104,8 @@ struct FileIconView: View {
         }
 
         guard !Task.isCancelled else { return }
-        // NSWorkspace 提供系统真实图标（包含 Assets.car 中的系统应用图标）
-        let loaded = await FileIconService.shared.thumbnail(for: item.url, size: size,
-            version: "\(item.modified?.timeIntervalSince1970 ?? 0)|\(item.size ?? 0)")
+        let loaded = await FileIconService.icon(for: item.url, preferredApplication: request.preferredApplication,
+                                                size: size, version: request.fileVersion)
         guard !Task.isCancelled else { return }
         image = loaded.image
     }
@@ -165,7 +172,7 @@ struct FileTableView: View {
         return Table(of: FileItem.self, selection: selection, sortOrder: sortOrder) {
             TableColumn(WLocalizedString("column.name", comment: "名称"), value: \FileItem.name, comparator: .localizedStandard) { item in
                 HStack(spacing: 6) {
-                    FileIconView(item: item, size: 18, isCut: cutIDs.contains(item.id))
+                    FileIconView(item: item, size: 18, isCut: cutIDs.contains(item.id), showsApplicationIconInRow: true)
                     Text(item.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -378,7 +385,7 @@ struct FileTableView: View {
         if let dir = model.currentDirectory {
             menu.addItem(.separator())
             add(L("action.revealHere", "在访达中显示当前文件夹"), {
-                NSWorkspace.shared.activateFileViewerSelecting([dir])
+                FinderIntegration.revealInFinder([dir])
             }, symbol: "magnifyingglass")
             add(L("action.copyCurrentPath", "复制当前文件夹路径"), {
                 let pasteboard = NSPasteboard.general

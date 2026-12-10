@@ -5,6 +5,7 @@
 //     ./native/run_native_tests.sh
 import AppKit
 import Combine
+import CoreServices
 import Darwin
 import Foundation
 import AVFoundation
@@ -179,7 +180,8 @@ enum NativeTestSuite {
         let defaults = UserDefaults.standard
         let preferenceKeys = ["StartFolderPath", "ViewLayout", "ShowHiddenFiles", "SortField", "SortAscending",
                               "AddedFolderPaths", "FavoritesSeeded", "PinnedFolders", "RecentlyOpenedFiles",
-                              "SidebarHiddenCategories", "SidebarCategoryOrder", "SidebarGroupOrder", "SidebarFavoriteNames", "ShowsDefaultAppBadge"]
+                              "SidebarHiddenCategories", "SidebarCategoryOrder", "SidebarGroupOrder", "SidebarFavoriteNames",
+                              "ShowsDefaultAppBadge", "WinFileDefaultApplications"]
         let preferences = Dictionary(uniqueKeysWithValues: preferenceKeys.compactMap { key in defaults.object(forKey: key).map { (key, $0) } })
         let pb = NSPasteboard.general
         let clipboard = (pb.pasteboardItems ?? []).map { item in
@@ -294,6 +296,7 @@ enum NativeTestSuite {
             testSidebarCategories()
             try testLanguageSelection()
             try testStorageCleanup(sandbox)
+            testStorageCleanupBulkSelection(sandbox)
             try testSoftwareDataDiscovery(sandbox)
             try testQQReceivedFiles(sandbox)
             try testBaiduDownloads(sandbox)
@@ -1587,6 +1590,87 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testStorageCleanupBulkSelection(_ sandbox: URL) {
+        print("\n[空间清理大列表的当前页全选]")
+        let home = sandbox.appendingPathComponent("CleanupSelectionHome")
+        let domain = "WinFile.CleanupSelectionTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = StorageCleanupModel(home: home, defaults: defaults)
+        let browser = BrowserModel(engine: FSEngine(), startDirectory: nil, storageCleanupModel: store)
+        browser.navigate(to: .storageCleanup)
+
+        // Only the scanner's metadata exists. Rendering the selection must not need live files.
+        let filesPerGroup = 7_315
+        var result = StorageCleanupScanResult()
+        func addGroup(_ kind: StorageCleanupKind, fileSize: Int64) {
+            let root = home.appendingPathComponent(kind.rawValue)
+            let rule = StorageCleanupRule(root: root, kind: kind, owner: "Sample", bundleID: nil)
+            var metadata = stat()
+            metadata.st_size = fileSize
+            let snapshot = StorageFileSnapshot(metadata)
+            for index in 0..<filesPerGroup {
+                result.files.append(StorageCleanupFile(url: root.appendingPathComponent("file-\(index)"), rule: rule,
+                    snapshot: snapshot, parentIdentity: snapshot.identity, rootIdentity: snapshot.identity, allocated: 4096))
+            }
+        }
+        addGroup(.cache, fileSize: 64)
+        addGroup(.log, fileSize: 512)
+        store.accept(result)
+        browser.selectAll()
+        let firstPage = Set(store.display.rows.map(\.id))
+        check("14630 个候选中，快捷键入口只全选首页 200 行",
+              firstPage.count == 200 && store.selection == firstPage && browser.selectedCount == 200)
+        check("工具栏按当前页扫描快照汇总大小", store.selectedBytes == 200 * 512
+              && browser.selectionSummary == FileItem.formatSize(200 * 512) && browser.canShowFinderInfoForSelection)
+        browser.deleteSelection()
+        check("首页的删除确认只包含该页选项", store.confirmsTrash && Set(store.pendingFiles.map(\.id)) == firstPage)
+        store.goToPage(store.display.pages - 1)
+        let lastPage = Set(store.display.rows.map(\.id))
+        check("翻到末页立即清空旧选区、工具栏汇总和清理确认", store.selection.isEmpty
+              && browser.selectedCount == 0 && browser.selectionSummary.isEmpty && !browser.canShowFinderInfoForSelection
+              && store.pendingFiles.isEmpty && !store.confirmsTrash)
+        let tablePage = CleanupPageSelection(store.display.rows)
+        check("旧页延迟回写不能改选，右键已选行也只接收本页目标",
+              tablePage.updating(store.selection, to: firstPage) == nil
+              && tablePage.contextTargets([store.display.rows[0].id], in: firstPage.union(lastPage)) == lastPage)
+        store.requestTrash(firstPage)
+        check("上一页的显式清理请求不能恢复旧选区或确认", store.selection.isEmpty && store.pendingFiles.isEmpty && !store.confirmsTrash)
+        browser.selectedIDs = [store.display.rows[0].id]
+        store.selectAll()
+        check("末页从部分选中继续全选只勾选剩余 30 项", lastPage.count == 30 && firstPage.isDisjoint(with: lastPage)
+              && store.selection == lastPage && store.selectedBytes == 30 * 64)
+        browser.clearSelection()
+        browser.selectAll()
+        browser.deleteSelection(permanently: true)
+        check("末页快捷键与按钮范围相同且删除仍需确认",
+              store.selection == lastPage && store.confirmsTrash && Set(store.pendingFiles.map(\.id)) == lastPage)
+        store.sort = "name"
+        check("从末页重新排序返回首页，并撤销末页选择与确认", store.display.page == 0 && store.selection.isEmpty
+              && !store.confirmsTrash && store.pendingFiles.isEmpty)
+        store.category = StorageCleanupKind.log.rawValue
+        browser.selectAll()
+        let logs = Set(store.display.rows.map(\.id))
+        check("筛选后全选只选当前日志页", store.display.filtered.count == filesPerGroup
+              && logs.count == 200 && store.selection == logs && store.selectedBytes == 200 * 512)
+        let replacement = store.display.rows[0]
+        var changedMetadata = stat()
+        changedMetadata.st_size = 1024
+        result.files = [StorageCleanupFile(url: replacement.url, rule: replacement.rule,
+            snapshot: StorageFileSnapshot(changedMetadata), parentIdentity: replacement.parentIdentity,
+            rootIdentity: replacement.rootIdentity, allocated: replacement.allocated)]
+        store.accept(result)
+        store.selectAll()
+        check("重新扫描后仅能选择新页上的路径并以新快照统计大小",
+              store.selection == [replacement.id] && browser.selectedCount == 1 && store.selectedBytes == 1024)
+        store.minimumAgeDays += 1
+        browser.selectAll()
+        store.requestTrash(logs)
+        check("扫描条件变更后全选和右键都不能恢复旧候选", store.scanNeedsRefresh && store.selection.isEmpty
+              && store.selectedBytes == 0 && store.pendingFiles.isEmpty && !store.confirmsTrash)
+    }
+
+    @MainActor
     private static func testStorageCleanup(_ sandbox: URL) throws {
         print("\n[通用空间清理：规则、预览、保护与回归]")
         let fm = FileManager.default
@@ -1794,15 +1878,17 @@ enum NativeTestSuite {
         store.accept(many)
         check("清理列表最多展示 200 行", store.display.rows.count == 200 && store.display.pages >= 3)
         check("默认没有勾选任何候选", store.selection.isEmpty)
-        store.selectAll(); let selected = store.selection
-        store.rebuild(page: 1)
-        check("全选作用于全部筛选结果且翻页保留", selected.count == many.files.count && store.selection == selected)
+        store.selectAll()
+        check("通用清理全选首页", store.selection == Set(store.display.rows.map(\.id)))
+        store.goToPage(1)
+        check("离开已全选的首页后第二页没有选中项", store.display.page == 1 && store.selection.isEmpty)
         for _ in 0..<100 { store.sort = "name"; store.sort = "date"; store.sort = "size" }
-        check("连续切换排序快照稳定且回到首屏", store.display.page == 0 && store.display.rows.count == 200 && store.selection == selected)
+        check("连续切换排序快照稳定且回到首屏", store.display.page == 0 && store.display.rows.count == 200 && store.selection.isEmpty)
         store.search = "Pagination"
         check("更改搜索条件清除旧选择", store.selection.isEmpty)
         store.selectAll()
-        check("路径筛选和全选数量一致", store.display.filtered.count == 410 && store.selection.count == 410)
+        check("410 项路径匹配结果只勾选当页 200 项", store.display.filtered.count == 410 && store.selection.count == 200
+              && store.selection == Set(store.display.rows.map(\.id)))
         store.category = StorageCleanupKind.cache.rawValue
         check("分类可与名称过滤组合", store.display.filtered.isEmpty)
         check("空筛选结果不会保留隐藏文件选择", store.selection.isEmpty)
@@ -1827,7 +1913,8 @@ enum NativeTestSuite {
         check("清理文件定位在新页签打开", manager.count == count + 1 && manager.activeModel.currentDirectory == large.deletingLastPathComponent())
         check("原清理页保持原位置", model.isStorageCleanupView)
         model.storageCleanup.accept(many); model.selectAll(); model.deleteSelection(permanently: true)
-        check("全局删除在空间清理页仍需确认且只走废纸篓", model.storageCleanup.confirmsTrash && model.storageCleanup.pendingFiles.count == many.files.count)
+        check("全局删除在空间清理页仅确认当页文件并走废纸篓", model.storageCleanup.confirmsTrash
+              && Set(model.storageCleanup.pendingFiles.map(\.id)) == Set(model.storageCleanup.display.rows.map(\.id)))
         check("选择与搜索路由到当前清理模型", model.selectedIDs == model.storageCleanup.selection)
         model.search("Pagination")
         check("工具栏搜索路由到清理筛选", model.storageCleanup.search == "Pagination")
@@ -1836,6 +1923,7 @@ enum NativeTestSuite {
         let integration = StorageCleanupModel(home: home, defaults: defaults)
         integration.scan(); waitFor { integration.hasScanned && !integration.isScanning }
         check("后台扫描发布完整结果", integration.hasScanned && integration.result.files.contains { $0.url == installer })
+        integration.category = StorageCleanupKind.installer.rawValue
         integration.selection = [installer.path]; integration.requestTrash()
         let customLargeFolder = home.appendingPathComponent("Documents/Pagination")
         check("更改大文件扫描目录使旧结果失效", integration.chooseFolder(customLargeFolder) && integration.scanNeedsRefresh && integration.selection.isEmpty && integration.pendingFiles.isEmpty && !integration.confirmsTrash)
@@ -1901,6 +1989,29 @@ enum NativeTestSuite {
         check("软件后台扫描只返回所选来源", !software.result.files.isEmpty && software.result.files.allSatisfy { $0.rule.bundleID == "com.microsoft.VSCode" && [.cache, .log].contains($0.rule.kind) })
         softwareBrowser.selectAll(); softwareBrowser.deleteSelection(permanently: true)
         check("软件全选及删除仍需确认且不跨来源", software.confirmsTrash && !software.pendingFiles.isEmpty && softwareBrowser.selectedIDs == software.selection)
+        if let cacheFile = software.result.files.first {
+            var softwarePages = StorageCleanupScanResult()
+            softwarePages.files = (0..<205).map { index in
+                StorageCleanupFile(url: cacheFile.rule.root.appendingPathComponent("candidate-\(index)"), rule: cacheFile.rule,
+                    snapshot: cacheFile.snapshot, parentIdentity: cacheFile.parentIdentity,
+                    rootIdentity: cacheFile.rootIdentity, allocated: cacheFile.allocated)
+            }
+            software.discardPendingTrash()
+            software.accept(softwarePages)
+            softwareBrowser.selectAll()
+            softwareBrowser.deleteSelection()
+            check("已选软件的清理快捷键只确认首页 200 项", software.selection.count == 200
+                  && software.confirmsTrash && Set(software.pendingFiles.map(\.id)) == Set(software.display.rows.map(\.id)))
+            software.goToPage(1)
+            check("软件缓存翻页会清空选区与旧确认", software.selection.isEmpty && !software.confirmsTrash && software.pendingFiles.isEmpty)
+            software.selectAll()
+            softwareBrowser.deleteSelection()
+            check("软件末页全选只确认同一来源剩余 5 项", softwareBrowser.selectedCount == 5 && software.confirmsTrash
+                  && Set(software.pendingFiles.map(\.id)) == Set(software.display.rows.map(\.id))
+                  && software.pendingFiles.allSatisfy { $0.rule.bundleID == cacheFile.rule.bundleID })
+        } else {
+            check("软件分页测试已获得目标软件的扫描样本", false)
+        }
         softwareBrowser.search("session")
         check("软件页面搜索路由到当前软件", software.search == "session" && softwareBrowser.weChatCleanup.search.isEmpty)
         let savedSoftware = try JSONDecoder().decode(SavedBrowserTab.self, from: JSONEncoder().encode(SavedBrowserTab(model: softwareBrowser)))
@@ -2356,6 +2467,16 @@ enum NativeTestSuite {
         let text = folder.appendingPathComponent("notes.md")
         try Data().write(to: archive)
         try Data("hello".utf8).write(to: text)
+        let reveal = NSAppleEventDescriptor(eventClass: AEEventClass(kAEMiscStandards),
+                                            eventID: AEEventID(kAEMakeObjectsVisible), targetDescriptor: nil,
+                                            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        let documents = NSAppleEventDescriptor.list()
+        documents.insert(NSAppleEventDescriptor(fileURL: text), at: 1)
+        documents.insert(NSAppleEventDescriptor(fileURL: folder), at: 2)
+        reveal.setParam(documents, forKeyword: AEKeyword(keyDirectObject))
+        check("系统显示事件能解析多个文件和目录", ExternalFileRequests.revealedURLs(in: reveal) == [text, folder])
+        reveal.setParam(NSAppleEventDescriptor(fileURL: archive), forKeyword: AEKeyword(keyDirectObject))
+        check("系统显示事件能解析单个文件", ExternalFileRequests.revealedURLs(in: reveal) == [archive])
         let manager = TabManager(engine: FSEngine(), startDirectory: nil)
         let original = manager.activeTab
         ExternalFileRequests.apply([archive], intent: .open, to: manager)
@@ -2488,7 +2609,7 @@ enum NativeTestSuite {
         check("时间筛选", Set(store.visibleFiles.map(\.url)) == Set([document, image]))
         store.kind = "document"
         check("多个筛选条件组合", store.visibleFiles.map(\.url) == [document])
-        store.selection = Set(store.visibleFiles.map(\.id))
+        store.selectAll()
         check("选中空间统计", store.selectedSize == 2 * 1024 * 1024)
         store.search = "REPORT"
         check("文件名筛选不区分大小写", store.visibleFiles.map(\.url) == [document])
@@ -2559,7 +2680,7 @@ enum NativeTestSuite {
         check("微信清理页签标题正确", tab.title == L("cleanup.title", "空间清理"))
     }
 
-    /// 微信清理分页：排序全局生效、翻页正确、筛选重置页码、选择跨页保留
+    /// 微信清理的排序、筛选与当页选择。
     @MainActor
     private static func testWeChatPagination(_ sandbox: URL) throws {
         print("\n\n[微信清理分页]")
@@ -2616,16 +2737,33 @@ enum NativeTestSuite {
         check("负数被夹到第一页", store.page == 0)
         check("不能继续上一页", !store.canGoPrevious)
 
-        // 选择跨页保留
+        // Starting from a partial selection, select all must include only this page.
         store.selection = [store.pagedFiles[0].id]
+        store.selectAll()
+        let firstPage = Set(store.pagedFiles.map(\.id))
+        store.requestTrash()
+        check("微信附件可从单选补全首页 200 项并仅确认首页", firstPage.count == 200 && store.selection == firstPage
+              && store.confirmsTrash && Set(store.pendingTrashFiles.map(\.id)) == firstPage)
         store.nextPage()
-        check("翻页后选择仍保留", store.selectedFiles.count == 1, "\(store.selectedFiles.count)")
-        check("选择统计不受当前页影响", store.selectedFiles.first?.size == 450,
-              "\(store.selectedFiles.first?.size ?? -1)")
-        store.selection = Set(store.visibleFiles.map(\.id))
-        check("全选筛选结果仍为 450 项", store.selectedFiles.count == 450, "\(store.selectedFiles.count)")
-
-        // 双击行号对应当前页
+        check("微信附件翻页清空选择、统计与待确认项", store.selection.isEmpty && store.selectedSize == 0
+              && store.pendingTrashFiles.isEmpty && !store.confirmsTrash)
+        store.selection = firstPage
+        store.requestTrash()
+        check("微信附件不会接受上一页回写的文件集合", store.selection.isEmpty && !store.confirmsTrash && store.pendingTrashFiles.isEmpty)
+        store.selectAll()
+        let middlePage = Set(store.pagedFiles.map(\.id))
+        check("微信附件中间页全选 200 项且不含首页", store.selectedCount == 200 && store.selection == middlePage
+              && firstPage.isDisjoint(with: middlePage) && store.selectedSize == (250 + 51) * 200 / 2)
+        store.nextPage()
+        store.selectAll()
+        let lastPage = Set(store.pagedFiles.map(\.id))
+        store.selectForContextMenu([store.pagedFiles[0].id])
+        store.requestTrash()
+        check("微信附件末页全选与右键确认仅含最后 50 项", lastPage.count == 50 && store.selection == lastPage
+              && store.selectedSize == 50 * 51 / 2 && store.confirmsTrash && Set(store.pendingTrashFiles.map(\.id)) == lastPage)
+        store.setSort(field: "name", ascending: true)
+        check("微信附件从末页重排不带回旧选择和旧确认", store.page == 0 && store.selection.isEmpty
+              && store.pendingTrashFiles.isEmpty && !store.confirmsTrash)
         store.goToPage(2)
         check("行号映射到当前页首项", store.itemForActivation(at: 0)?.name == store.pagedFiles[0].name,
               store.itemForActivation(at: 0)?.name ?? "nil")
@@ -2637,17 +2775,20 @@ enum NativeTestSuite {
         check("筛选后清空选择", store.selectedFiles.isEmpty)
         check("筛选后统计按全量筛选结果", store.matchingCount == store.visibleFiles.count,
               "\(store.matchingCount)")
+        store.selectAll()
+        check("微信附件筛选后只选择当前可见的十项", store.selectedCount == 10 && store.selection == Set(store.pagedFiles.map(\.id)))
+        store.discardPendingTrash()
 
         // 排序状态只发布一次（避免一次点击触发多轮全表重算）
         var notifications = 0
         let token = store.objectWillChange.sink { notifications += 1 }
         defer { token.cancel() }
-        store.setSort(field: "name", ascending: true)
+        store.setSort(field: "size", ascending: false)
         check("切换排序只发布一次变更", notifications == 1, "\(notifications) 次")
 
         // 条件相同则不产生多余通知
         notifications = 0
-        store.setSort(field: "name", ascending: true)
+        store.setSort(field: "size", ascending: false)
         check("排序未变化时不发布", notifications == 0, "\(notifications) 次")
     }
 
@@ -2693,6 +2834,12 @@ enum NativeTestSuite {
         check("筛选同步清除共享选择", model.selectedCount == 0 && model.selectedIDs.isEmpty)
         model.selectAll()
         check("共享全选仅包含筛选结果", model.selectedItems.map(\.url) == [first])
+        let window = TabManager(engine: engine, startDirectory: nil)
+        model.tabManager = window
+        model.openContainingFolder(of: first)
+        check("从已选微信附件新开目录页后保留来源的有效选区和筛选",
+              window.count == 2 && model.isWeChatAttachmentsView && store.search == "alpha" && model.selectedIDs == [first.path])
+        model.tabManager = nil
         store.search = ""
         store.sort = "name"
         let activated = store.itemForActivation(at: 1)
@@ -3532,10 +3679,10 @@ enum NativeTestSuite {
         let first = manager.activeTab
         let active = manager.newTab(startDirectory: root)
         waitFor { !active.model.isBusy }
-        manager.setAdditionalVisibleTabs([first.id, active.id])
+        manager.setSplitTabs([first.id, active.id])
         manager.reclaimInactiveTabs(immediately: true)
         check("分屏中两个可见页签不被内存回收", !first.model.isSuspended && !active.model.isSuspended && manager.isVisible(first.model))
-        manager.setAdditionalVisibleTabs([])
+        manager.setSplitTabs([])
         manager.reclaimInactiveTabs(immediately: true)
         check("内存压力只回收非活动页签", first.model.isSuspended && !active.model.isSuspended && active.model.items.count == 18)
         manager.select(first)
@@ -3875,25 +4022,28 @@ enum NativeTestSuite {
         check("固定页签排序在前且保留活动页签", manager.tabs.first?.id == first.id && manager.activeID == second.id)
         manager.close(first)
         check("固定页签不能误关闭", manager.count == 2)
-        let visible = manager.visibleTabs(width: 260)
-        check("溢出布局始终显示当前页签", visible.count == 1 && visible[0].id == second.id)
         let splitManager = TabManager(engine: engine, startDirectory: one.deletingLastPathComponent())
         let splitLeft = splitManager.activeTab
         let splitRight = splitManager.newTab(startDirectory: a.deletingLastPathComponent())
-        let ordinary = splitManager.newTab()
+        let more = (1...6).map { _ in splitManager.newTab(activate: false) }
         splitManager.select(splitLeft)
-        let splitIDs: Set<UUID> = [splitLeft.id, splitRight.id]
-        let visibleBesideGroup = splitManager.visibleTabs(width: 0, excluding: splitIDs, preferred: ordinary.id)
-        check("窄窗口切回分屏后普通页签仍显示", visibleBesideGroup.map(\.id) == [ordinary.id])
-        let newer = splitManager.newTab()
-        let activeBesideGroup = splitManager.visibleTabs(width: 0, excluding: splitIDs, preferred: ordinary.id)
-        check("普通页签活动时优先显示当前页签", activeBesideGroup.map(\.id) == [newer.id])
-        splitManager.select(splitRight)
-        let recentBesideGroup = splitManager.visibleTabs(width: 0, excluding: splitIDs, preferred: newer.id)
-        check("切回分屏后保留最近普通页签入口", recentBesideGroup.map(\.id) == [newer.id])
-        let multipleBesideGroup = splitManager.visibleTabs(width: 244, excluding: splitIDs, preferred: newer.id, itemWidth: 80)
-        check("分屏旁有足够空间时显示多个普通页签", multipleBesideGroup.map(\.id) == [ordinary.id, newer.id])
-        check("没有普通页签时分屏组不产生重复页签", splitManager.visibleTabs(width: 0, excluding: Set(splitManager.tabs.map(\.id))).isEmpty)
+        splitManager.setSplitTabs([splitLeft.id, splitRight.id, more[4].id, more[5].id, more[0].id])
+        check("分屏最多保留四个页签且保持加入顺序", splitManager.splitTabIDs == [splitLeft.id, splitRight.id, more[4].id, more[5].id])
+        check("四个分屏页签的模型都可见", splitManager.splitTabs.allSatisfy { splitManager.isVisible($0.model) })
+        let rows = splitManager.tabStripRows(width: 400, controlsWidth: 110)
+        check("标签栏自动换行且保留较靠后的分屏页签",
+              rows.map(\.count) == [2, 2, 2] && Set(rows.flatMap { $0.map(\.id) }).isSuperset(of: splitManager.splitTabIDs))
+        splitManager.select(more[3])
+        check("切到普通页签隐藏分屏并保留分组",
+              !splitManager.isSplitDisplayed && splitManager.splitTabs.count == 4 && !splitManager.isVisible(splitLeft.model))
+        check("普通页签溢出时保留当前页签", splitManager.tabStripRows(width: 260, controlsWidth: 110).joined().contains { $0.id == more[3].id })
+        splitManager.select(more[5])
+        check("窄窗口保留当前分屏页签", splitManager.tabStripRows(width: 140, controlsWidth: 110).joined().contains { $0.id == more[5].id })
+        splitManager.close(more[5])
+        check("关闭当前分屏页签后其余三个继续显示", splitManager.splitTabs.count == 3 && splitManager.isSplitDisplayed)
+        splitManager.close(splitRight)
+        splitManager.close(more[4])
+        check("分屏剩一个页签时自动回到单栏", splitManager.splitTabs.isEmpty && splitManager.activeID == splitLeft.id)
         manager.close(second)
         check("关闭页签进入恢复栈", manager.closedTabs.count == 1 && manager.activeID == first.id)
         manager.restoreClosedTab()
@@ -5457,6 +5607,49 @@ enum NativeTestSuite {
               appAtNotificationTime?.path == textEdit.path,
               appAtNotificationTime?.path ?? "nil")
         check("收到通知时图标已可重新获取", iconAtNotificationTime != nil)
+
+        try testCompactMP4Icons(in: dir)
+    }
+
+    @MainActor
+    private static func testCompactMP4Icons(in directory: URL) throws {
+        let movie = directory.appendingPathComponent("示例.MP4")
+        let markedMovie = directory.appendingPathComponent("自定义图标.mp4")
+        for file in [movie, markedMovie] { try Data().write(to: file) }
+        let first = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        let second = URL(fileURLWithPath: "/System/Applications/Preview.app")
+        let finderIcon = NSWorkspace.shared.icon(forFile: first.path)
+        let marked = NSWorkspace.shared.setIcon(finderIcon, forFile: markedMovie.path, options: [])
+        let systemOpener = NSWorkspace.shared.urlForApplication(toOpen: movie)
+        var finished = false
+        Task { @MainActor in
+            @MainActor func rowIcon(for file: URL) async -> Data? {
+                let opener = DefaultAppService.shared.customApplication(for: file)
+                let result = await FileIconService.icon(for: file, preferredApplication: opener, size: 18)
+                return result.image?.tiffRepresentation
+            }
+            let service = FileIconService.shared
+            let system = await service.thumbnail(for: movie, size: 18).image?.tiffRepresentation
+            let firstIcon = await service.thumbnail(for: first, size: 18).image?.tiffRepresentation
+            let secondIcon = await service.thumbnail(for: second, size: 18).image?.tiffRepresentation
+            FileAssociations.shared.setApplication(first, forExtension: "mp4")
+            let initial = await rowIcon(for: movie)
+            FileAssociations.shared.setApplication(second, forExtension: "mp4")
+            let switched = await rowIcon(for: movie)
+            check("MP4 小图标随应用内打开方式切换", initial != nil && initial == firstIcon &&
+                  switched != nil && switched == secondIcon && switched != initial)
+            let finder = await service.thumbnail(for: markedMovie, size: 18).image?.tiffRepresentation
+            let markedIcon = await rowIcon(for: markedMovie)
+            check("单个 MP4 的访达自定义图标优先于打开应用", marked && markedIcon != nil &&
+                  markedIcon == finder && markedIcon != secondIcon)
+            FileAssociations.shared.clear(extension: "mp4")
+            let restored = await rowIcon(for: movie)
+            check("清除 MP4 关联恢复系统文件图标且保留系统打开方式", restored != nil && restored == system &&
+                  NSWorkspace.shared.urlForApplication(toOpen: movie) == systemOpener)
+            finished = true
+        }
+        waitFor({ finished }, timeout: 15)
+        check("MP4 小图标回归检查已完成", finished)
     }
 
     // MARK: - 缩略图适用范围
@@ -5570,13 +5763,12 @@ enum NativeTestSuite {
         original.model.navigate(to: .weChatCleanup)
         original.model.weChatCleanup.search = "目标"
         original.model.weChatCleanup.month = "2026-10"
-        original.model.selectedIDs = [item.id]
         original.model.openContainingFolder(of: item)
         let destination = manager.activeTab
         check("打开所在文件夹创建并激活新页签", manager.count == 2 && destination.id != original.id)
         check("新页签跳转保留原微信清理页", original.model.isWeChatCleanupView && original.model.currentDirectory == nil)
-        check("新页签跳转保留微信筛选与选择", original.model.weChatCleanup.search == "目标"
-              && original.model.weChatCleanup.month == "2026-10" && original.model.selectedIDs == [item.id])
+        check("新页签跳转保留原微信页的两项筛选", original.model.weChatCleanup.search == "目标"
+              && original.model.weChatCleanup.month == "2026-10")
         let tabDeadline = Date().addingTimeInterval(10)
         while destination.model.isBusy && Date() < tabDeadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))

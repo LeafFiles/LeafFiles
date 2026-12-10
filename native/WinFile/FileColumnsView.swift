@@ -129,7 +129,7 @@ private struct ColumnFileRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            FileIconView(item: item, isCut: isCut)
+            FileIconView(item: item, isCut: isCut, showsApplicationIconInRow: true)
             Text(item.name).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             if item.isBrowsableFolder {

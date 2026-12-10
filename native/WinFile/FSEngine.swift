@@ -479,7 +479,7 @@ final class FSEngine: ObservableObject {
     }
 
     func revealInFinder(_ items: [FileItem]) {
-        NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url))
+        FinderIntegration.revealInFinder(items.map(\.url))
     }
 
     /// 可打开该文件的应用（原生 Launch Services，取代原 Python 侧工具）

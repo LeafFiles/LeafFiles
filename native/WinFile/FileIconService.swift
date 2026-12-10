@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 /// System icons use the same bounded, coalesced image pipeline as thumbnails.
 /// Keep a separate budget so media previews cannot evict every file icon.
@@ -19,4 +20,29 @@ enum FileIconService {
             return ImageBox(image: compact ?? icon)
         }.value
     })
+
+    /// Compact rows have room for one icon. Prefer an explicit LeafFiles
+    /// opener, while preserving the icon the user assigned to this file.
+    static func icon(for url: URL, preferredApplication: URL?, size: CGFloat, version: String = "") async -> ImageBox {
+        guard let app = preferredApplication, url.isFileURL, app.isFileURL,
+              FileManager.default.fileExists(atPath: app.path) else {
+            return await shared.thumbnail(for: url, size: size, version: version)
+        }
+        if hasCustomFinderIcon(url) {
+            return await shared.thumbnail(for: url, size: size, version: "finder-icon|" + version)
+        }
+        return await shared.thumbnail(for: app, size: size)
+    }
+
+    private static func hasCustomFinderIcon(_ url: URL) -> Bool {
+        // FinderInfo stores the big-endian kHasCustomIcon (0x0400) flag at
+        // bytes 8–9. NSURLCustomIconKey is unimplemented on macOS.
+        var info = [UInt8](repeating: 0, count: 32)
+        let length = info.withUnsafeMutableBytes { bytes in
+            url.withUnsafeFileSystemRepresentation { path in
+                getxattr(path, "com.apple.FinderInfo", bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)
+            }
+        }
+        return length >= 10 && info[8] & 0x04 != 0
+    }
 }

@@ -55,7 +55,13 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.0
+## What’s new in v3.0.1
+
+View up to four tabs in a split layout, with a tab bar that wraps in narrower windows. Eject a mounted DMG from its drive card or the sidebar. You can opt in to handling supported “Show in Finder” requests under **Settings → Default Applications → System Integration**. This release also fixes a crash when closing a Quick Look preview.
+
+Thanks to [@tpxxn](https://github.com/tpxxn) for the suggestions and follow-up. [Issue #11](https://github.com/LeafFiles/LeafFiles/issues/11) · [Full v3.0.1 release notes](docs/releases/v3.0.1.md#english)
+
+### v3.0.0
 
 Version 3.0 redesigns Home, the sidebar and the inspector. In a folder, choose **View As → Columns** to follow its hierarchy, or switch to Cards for larger photo and PDF previews.
 
@@ -348,7 +354,7 @@ General cleanup also lists WeChat attachments under the WeChat source, without a
 
 Sources use readable app names. Helpers with a confirmed parent app are grouped under that app; unidentified sources appear under Other apps instead of raw bundle identifiers. Personal folders retain their directory names. Actual file paths and cleanup revalidation remain intact.
 
-Caches, logs and installers from the last 7 days are kept by default; the large-file threshold is 100 MB. Nothing is preselected. Filter by source, category or path, sort results, and review 200 rows per page with selection preserved across pages. Double-click to open; the context menu includes preview, copying paths, opening the containing folder in a new tab, and exclusions.
+Caches, logs and installers from the last 7 days are kept by default; the large-file threshold is 100 MB. Nothing is preselected. Filter by source, category or path, sort results, and review up to 200 rows per page. “Select All on This Page” and ⌘A select the current page. Changing pages clears the selection. Double-click to open; the context menu includes preview, copying paths, opening the containing folder in a new tab, and exclusions.
 
 Before each move, LeafFiles rechecks file and parent identities, metadata, running applications and open-file state. Inconclusive checks keep the file. Confirmed files go to Trash, with session undo using `⌘Z`; cleanup never elevates privileges or empties Trash. Exclusions and the last 30 cleanup summaries stay on this Mac. Moving to Trash does not immediately free space, and APFS sharing makes disk usage an estimate. Cancellation, limits and inaccessible paths are reported as incomplete scans.
 

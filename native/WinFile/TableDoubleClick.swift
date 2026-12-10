@@ -253,10 +253,12 @@ enum TableDiagnostics {
     /// 用 `doubleAction` 而非事件监听：前者由 AppKit 在识别到双击时调用，
     /// 且调用前第一次点击已完成行选中，因此可用 `selectedRow` 判定目标行。
     @MainActor
-    static func installDoubleClick(on table: NSTableView, handler: @escaping (Int) -> Void) {
-        let proxy = DoubleClickProxy(handler: handler)
+    static func installDoubleClick(on table: NSTableView, afterClick: ((NSTableView) -> Void)? = nil,
+                                   handler: @escaping (Int) -> Void) {
+        let proxy = DoubleClickProxy(afterClick: afterClick, handler: handler)
         table.target = proxy
         table.doubleAction = #selector(DoubleClickProxy.handleDoubleClick(_:))
+        if afterClick != nil { table.action = #selector(DoubleClickProxy.handleClick(_:)) }
         // 让 proxy 随表格存活
         objc_setAssociatedObject(table, &DoubleClickProxy.key, proxy, .OBJC_ASSOCIATION_RETAIN)
         TabDiagnostics.shared.record("doubleClick.installed",
@@ -268,9 +270,15 @@ enum TableDiagnostics {
 final class DoubleClickProxy: NSObject {
     static var key: UInt8 = 0
     private let handler: (Int) -> Void
+    private let afterClick: ((NSTableView) -> Void)?
 
-    init(handler: @escaping (Int) -> Void) {
+    init(afterClick: ((NSTableView) -> Void)? = nil, handler: @escaping (Int) -> Void) {
+        self.afterClick = afterClick
         self.handler = handler
+    }
+
+    @objc func handleClick(_ sender: NSTableView) {
+        afterClick?(sender)
     }
 
     @objc func handleDoubleClick(_ sender: NSTableView) {
