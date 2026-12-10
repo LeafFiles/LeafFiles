@@ -74,20 +74,20 @@
     <div class="intro-strip wrap"><span>少一点来回折腾，<br>多一点得心应手。</span><p><svg class="icon"><use href="#tabs"/></svg> 多页签，自由切换</p><p><svg class="icon"><use href="#folder"/></svg> 文件分类，一眼找到</p><p><svg class="icon"><use href="#globe"/></svg> 中文 / English</p></div>
 
     <section class="release-section section-space wrap" id="whats-new" aria-labelledby="release-title">
-      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">分栏浏览，分屏整理。</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
+      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">最多四栏，同时浏览。</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
       <p class="release-status">正式版 v{{VERSION}} · Apple 芯片与 Intel 通用安装包</p>
       <aside class="maintenance-note" aria-labelledby="maintenance-title">
-        <p class="maintenance-label">2026.12.04 · 正式发布</p>
-        <h3 id="maintenance-title">沿着文件夹层级浏览</h3>
-        <p>在文件夹中选择「视图方式 → 分栏」，就能同时看到上级目录和当前目录。选中子文件夹，下一栏会显示它的内容。</p>
-        <p>在访达选中文件，通过「服务 → 加入 LeafFiles 文件中转区」暂存，再按项目分组。复制或移动时可直接选择最近五个成功使用的目标目录。</p>
+        <p class="maintenance-label">2026.12.10 · 正式发布</p>
+        <h3 id="maintenance-title">标签页换行，分屏可继续加栏</h3>
+        <p>在标签栏的「分屏」菜单选择已有标签页，再把其他标签页加入分屏。窗口变窄时标签栏会自动换行。</p>
+        <p>已挂载的 DMG 可从「此电脑」或侧栏直接弹出。可在「设置 → 默认打开方式」开启系统集成，让 LeafFiles 接收支持的「在访达中显示」请求。本版也修复了关闭 Quick Look 预览时的崩溃。</p>
         <p class="maintenance-progress">已安装 LeafFiles？打开屏幕顶部的 LeafFiles 菜单，选择「检查更新…」。首次安装可使用本页的终端命令。</p>
         <div class="maintenance-links"><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/releases/tag/v{{VERSION}}">查看 v{{VERSION}} 更新 <span aria-hidden="true">↗</span></a><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues">反馈问题 <span aria-hidden="true">↗</span></a></div>
       </aside>
       <div class="release-grid">
         <article class="release-card release-card-preview">
-          <h3>并排整理两个目录</h3>
-          <p>打开两个标签页并分屏。选中文件后，先在底部核对数量、传输方向和目标路径，再复制或移动。</p>
+          <h3>在分屏间复制和移动</h3>
+          <p>打开两个至四个标签页并分屏。选中文件后，在底部确认传输目标。下图展示双栏界面。</p>
           <button class="screenshot-button release-preview" data-image="./assets/split-300.png" data-caption="左右分屏中的两个示例目录" aria-label="放大查看左右分屏截图"><img src="./assets/split-300.png" alt="左右分屏中的两个示例目录" loading="lazy"></button>
         </article>
         <article class="release-card release-card-preview">
@@ -101,7 +101,7 @@
           <button class="screenshot-button release-preview" data-image="./assets/cards-300.png" data-caption="深色卡片视图中的行星图像与所选文件的详细信息" aria-label="放大查看深色卡片视图"><img src="./assets/cards-300.png" alt="深色卡片视图中的行星图像与所选文件的详细信息" loading="lazy"></button>
         </article>
       </div>
-      <p class="release-credit">感谢近期反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/10">@proxy-kyo</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">@Jhony-2026-1027</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">@yakerw</a></p>
+      <p class="release-credit">感谢近期反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/11">@tpxxn</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/10">@proxy-kyo</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">@Jhony-2026-1027</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">@yakerw</a></p>
     </section>
 
     <section class="features section-space wrap" id="features" aria-labelledby="features-title">
@@ -144,6 +144,11 @@
     <section class="community section-space wrap" id="thanks" aria-labelledby="thanks-title">
       <div class="section-heading"><div><p class="eyebrow"><span></span> COMMUNITY / 致谢</p><h2 id="thanks-title">一起让文件管理，<br>更顺手一点。</h2></div><p class="section-aside">提出问题、提供线索、确认修复，<br>每一种参与都在帮助 LeafFiles 改进。</p></div>
       <div class="community-grid">
+        <article class="contributor-card" aria-labelledby="contributor-tpxxn">
+          <div class="contributor-profile"><a class="contributor-avatar" href="https://github.com/tpxxn" aria-label="访问 tpxxn 的 GitHub 主页">T</a><div><h3 id="contributor-tpxxn"><a href="https://github.com/tpxxn">@tpxxn <span aria-hidden="true">↗</span></a></h3><p class="contributor-role">功能建议 · 问题反馈</p></div></div>
+          <p>感谢提出多标签页分屏、标签栏换行、DMG 弹出和访达集成的建议，并持续反馈使用体验。</p>
+          <ul class="contribution-links"><li><a href="https://github.com/LeafFiles/LeafFiles/issues/11"><span class="issue-number">#11</span><span>分屏、磁盘映像与访达集成</span><span aria-hidden="true">↗</span></a></li></ul>
+        </article>
         <article class="contributor-card" aria-labelledby="contributor-proxy-kyo"><h3 id="contributor-proxy-kyo"><a href="https://github.com/proxy-kyo">@proxy-kyo</a></h3><p><a href="https://github.com/LeafFiles/LeafFiles/issues/10">按修改日期混排文件与文件夹</a></p></article>
         <article class="contributor-card" aria-labelledby="contributor-kaki87">
           <div class="contributor-profile"><a class="contributor-avatar" href="https://github.com/KaKi87" aria-label="访问 KaKi87 的 GitHub 主页">K</a><div><h3 id="contributor-kaki87"><a href="https://github.com/KaKi87">@KaKi87 <span aria-hidden="true">↗</span></a></h3><p class="contributor-role">功能建议 · 问题反馈 · 修复验证</p></div></div>
