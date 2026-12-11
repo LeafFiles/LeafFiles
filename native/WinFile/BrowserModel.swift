@@ -1787,11 +1787,15 @@ final class BrowserModel: ObservableObject {
     }
 
     func ejectVolume(at url: URL, name: String) {
-        do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: url)
-            statusMessage = L("status.ejected", "已弹出「%@」", name)
-        } catch {
-            errorMessage = L("error.ejectFailed", "无法弹出「%@」", name)
+        Task { [weak self, engine] in
+            do {
+                if try await engine.ejectVolume(at: url) {
+                    self?.statusMessage = L("status.ejected", "已弹出「%@」", name)
+                }
+            } catch {
+                self?.errorMessage = L("error.ejectFailed", "无法弹出「%@」", name)
+                TabDiagnostics.shared.recordFileError(error, operation: "ejectVolume", url: url)
+            }
         }
     }
 

@@ -1,18 +1,5 @@
 import SwiftUI
 
-enum BrowserSplitAxis: CaseIterable, Hashable {
-    case sideBySide, stacked
-
-    var other: Self { self == .sideBySide ? .stacked : .sideBySide }
-    var symbol: String { self == .sideBySide ? "rectangle.split.2x1" : "rectangle.split.1x2" }
-    var title: String {
-        self == .sideBySide ? L("split.open", "左右分屏") : L("split.stacked", "上下分屏")
-    }
-    var newTabTitle: String {
-        self == .sideBySide ? L("split.newSideBySide", "新建标签页并左右分屏") : L("split.newStacked", "新建标签页并上下分屏")
-    }
-}
-
 struct SplitPaneHeading: View {
     @ObservedObject var model: BrowserModel
     let active: Bool

@@ -55,7 +55,13 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.2
+## What’s new in v3.0.3
+
+Create multiple split groups in one window, each with its own layout and color. Right-click a group marker or any of its tabs to change the color. Disk ejection runs in the background, and **Show in Finder** handling and default folder opening are configured separately.
+
+[Full v3.0.3 release notes](docs/releases/v3.0.3.md#english)
+
+### v3.0.2
 
 This release fixes a startup hang that could occur when restoring multiple tabs. Set up the Codex custom file handler to reveal local files in LeafFiles by path from the file link’s **Open with** menu, regardless of extension.
 

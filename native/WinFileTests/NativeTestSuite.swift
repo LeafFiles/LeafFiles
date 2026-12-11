@@ -246,6 +246,7 @@ enum NativeTestSuite {
             try testAppIconExchange(sandbox)
             try testListing(sandbox)
             try testNetworkMountChanges(sandbox)
+            testVolumeEjection(sandbox)
             try testOperations(sandbox)
             try testFileShelf(sandbox)
             try testShelfDestinations(sandbox)
@@ -263,6 +264,7 @@ enum NativeTestSuite {
             try testTabManager(sandbox)
             try testTabReordering(sandbox)
             try testExternalFileRequests(sandbox)
+            testIndependentFinderIntegration()
             try testSorting(sandbox)
             testAppData()
             testDoubleClickMechanism()
@@ -2459,6 +2461,85 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testVolumeEjection(_ sandbox: URL) {
+        print("\n[后台弹出磁盘]")
+        let engine = FSEngine()
+        let gate = DispatchSemaphore(value: 0)
+        var finished = false
+        Task { @MainActor in
+            defer { finished = true }
+            let first = Task { try await engine.ejectVolume(at: sandbox) { _ in
+                guard !Thread.isMainThread, gate.wait(timeout: .now() + 3) == .success else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            } }
+            let deadline = Date().addingTimeInterval(2)
+            while !engine.isEjectingVolume(at: sandbox) && Date() < deadline { await Task.yield() }
+            guard engine.isEjectingVolume(at: sandbox) else {
+                gate.signal()
+                _ = try? await first.value
+                check("弹出等待期间保留进行中状态", false)
+                return
+            }
+            let duplicate = try? await engine.ejectVolume(at: sandbox) { _ in
+                throw CocoaError(.featureUnsupported)
+            }
+            check("弹出期间主线程能运行且同一磁盘只提交一次", duplicate == false)
+            gate.signal()
+            let succeeded = try? await first.value
+            check("在后台完成弹出并清除进行中状态", succeeded == true && !engine.isEjectingVolume(at: sandbox))
+            do {
+                _ = try await engine.ejectVolume(at: sandbox) { _ in throw CocoaError(.fileWriteUnknown) }
+                check("弹出失败会上报错误", false)
+            } catch {
+                check("弹出失败会上报错误并清除进行中状态", !engine.isEjectingVolume(at: sandbox))
+            }
+        }
+        waitFor { finished }
+        check("磁盘弹出测试完成", finished)
+    }
+
+    @MainActor
+    private static func testIndependentFinderIntegration() {
+        print("\n[独立系统集成设置]")
+        let suite = "WinFileFinderIntegration-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        let appID = "local.winfile.mac.test"
+        let previous = "local.other.file-viewer"
+        var viewer: String? = previous
+        var folderHandler: String? = "com.apple.finder"
+        var finished = false
+        Task { @MainActor in
+            defer { finished = true; defaults.removePersistentDomain(forName: suite) }
+            do {
+                do {
+                    try await FinderIntegration.change(true, for: .folders, appID: appID, current: folderHandler,
+                                                       defaults: defaults) { _ in throw CocoaError(.fileReadUnknown) }
+                    check("系统拒绝修改文件夹关联时返回错误", false)
+                } catch {
+                    check("系统拒绝修改文件夹关联时保留原状态",
+                          folderHandler == "com.apple.finder" && defaults.string(forKey: FinderIntegration.Setting.folders.rawValue) == nil)
+                }
+                try await FinderIntegration.change(true, for: .reveal, appID: appID, current: viewer,
+                                                   defaults: defaults) { viewer = $0 }
+                check("文件夹关联失败后仍可单独开启定位", viewer == appID && folderHandler == "com.apple.finder")
+                try await FinderIntegration.change(true, for: .folders, appID: appID, current: folderHandler,
+                                                   defaults: defaults) { folderHandler = $0 }
+                try await FinderIntegration.change(false, for: .reveal, appID: appID, current: viewer,
+                                                   defaults: defaults) { viewer = $0 }
+                check("关闭定位仅恢复原定位器", viewer == previous && folderHandler == appID)
+                try await FinderIntegration.change(false, for: .folders, appID: appID, current: folderHandler,
+                                                   defaults: defaults) { folderHandler = $0 }
+                check("关闭文件夹关联时恢复原应用", viewer == previous && folderHandler == "com.apple.finder")
+            } catch {
+                check("独立系统集成设置测试完成", false, error.localizedDescription)
+            }
+        }
+        waitFor { finished }
+        check("系统集成测试完成", finished)
+    }
+
+    @MainActor
     private static func testExternalFileRequests(_ sandbox: URL) throws {
         print("\n[访达文件入口]")
         let folder = sandbox.appendingPathComponent("Finder 中文 folder", isDirectory: true)
@@ -4057,20 +4138,57 @@ enum NativeTestSuite {
         splitManager.setSplitTabs([splitLeft.id, splitRight.id, more[4].id, more[5].id, more[0].id])
         check("分屏最多保留四个页签且保持加入顺序", splitManager.splitTabIDs == [splitLeft.id, splitRight.id, more[4].id, more[5].id])
         check("四个分屏页签的模型都可见", splitManager.splitTabs.allSatisfy { splitManager.isVisible($0.model) })
+        let firstGroupID = splitManager.activeSplitGroup!.id
+        check("分屏页签相邻并默认使用原有颜色",
+              splitManager.tabs.prefix(4).map(\.id) == splitManager.splitTabIDs && splitManager.activeSplitGroup?.color == .standard)
+        splitManager.setSplitGroupColor(.purple, for: firstGroupID)
+        splitManager.setSplitTabs(splitManager.splitTabIDs, axis: .sideBySide)
+        check("调整分屏布局保留组身份和已选颜色",
+              splitManager.activeSplitGroup?.id == firstGroupID && splitManager.activeSplitGroup?.color == .purple)
         let rows = splitManager.tabStripRows(width: 400, controlsWidth: 110)
         check("标签栏自动换行且保留较靠后的分屏页签",
               rows.map(\.count) == [2, 2, 2] && Set(rows.flatMap { $0.map(\.id) }).isSuperset(of: splitManager.splitTabIDs))
         splitManager.select(more[3])
         check("切到普通页签隐藏分屏并保留分组",
-              !splitManager.isSplitDisplayed && splitManager.splitTabs.count == 4 && !splitManager.isVisible(splitLeft.model))
+              !splitManager.isSplitDisplayed && splitManager.splitGroup(containing: splitLeft.id)?.tabIDs.count == 4
+                  && !splitManager.isVisible(splitLeft.model))
+        splitManager.setSplitTabs([more[3].id, more[2].id], axis: .stacked)
+        check("同一窗口可创建第二组分屏",
+              splitManager.splitGroups.count == 2 && splitManager.splitTabIDs == [more[3].id, more[2].id])
+        let secondGroup = splitManager.activeSplitGroup!
+        splitManager.setSplitGroupColor(.green, for: secondGroup.id)
+        check("各分屏组可单独改色，新组使用原默认色",
+              secondGroup.color == .standard && splitManager.splitGroup(containing: splitLeft.id)?.color == .purple
+                  && splitManager.activeSplitGroup?.color == .green)
+        check("跨组拖动标签页时同组页签保持相邻",
+              splitManager.moveTab(splitRight.id, over: more[3].id)
+                  && splitManager.tabs.drop(while: { $0.id != splitLeft.id }).prefix(4).map(\.id) == splitManager.splitGroup(containing: splitLeft.id)?.tabIDs)
+        splitManager.select(splitLeft)
+        check("切回第一组恢复其独立布局和可见范围",
+              splitManager.activeSplitGroup?.axis == .sideBySide && splitManager.isVisible(splitRight.model)
+                  && !splitManager.isVisible(more[2].model))
+        splitManager.select(more[3])
+        check("第二组保留独立排列且不影响第一组", splitManager.activeSplitGroup?.axis == .stacked)
+        splitManager.setSplitTabs([])
+        check("退出当前组保留另一组", !splitManager.isSplitDisplayed && splitManager.splitGroups.count == 1)
         check("普通页签溢出时保留当前页签", splitManager.tabStripRows(width: 260, controlsWidth: 110).joined().contains { $0.id == more[3].id })
         splitManager.select(more[5])
         check("窄窗口保留当前分屏页签", splitManager.tabStripRows(width: 140, controlsWidth: 110).joined().contains { $0.id == more[5].id })
         splitManager.close(more[5])
         check("关闭当前分屏页签后其余三个继续显示", splitManager.splitTabs.count == 3 && splitManager.isSplitDisplayed)
+        check("关闭组内一页后保留组颜色",
+              splitManager.activeSplitGroup?.id == firstGroupID && splitManager.activeSplitGroup?.color == .purple)
         splitManager.close(splitRight)
         splitManager.close(more[4])
         check("分屏剩一个页签时自动回到单栏", splitManager.splitTabs.isEmpty && splitManager.activeID == splitLeft.id)
+        let wrapManager = TabManager(engine: engine, startDirectory: nil)
+        let standalone = wrapManager.activeTab
+        let wrapLeft = wrapManager.newTab()
+        let wrapRight = wrapManager.newTab(activate: false)
+        wrapManager.setSplitTabs([wrapLeft.id, wrapRight.id])
+        check("下一行有足够空间时整组换行",
+              wrapManager.tabStripRows(width: 400, controlsWidth: 110).map { $0.map(\.id) }
+                  == [[standalone.id], [wrapLeft.id, wrapRight.id]])
         manager.close(second)
         check("关闭页签进入恢复栈", manager.closedTabs.count == 1 && manager.activeID == first.id)
         manager.restoreClosedTab()

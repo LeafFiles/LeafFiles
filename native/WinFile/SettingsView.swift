@@ -6,9 +6,9 @@ struct SettingsView: View {
     @ObservedObject var engine: FSEngine
     @State private var chooseStartFolder = false
     @State private var chooseFavorites = false
-    @State private var usesLeafFilesForFinder = false
-    @State private var isChangingFinderIntegration = false
-    @State private var finderIntegrationError: String?
+    @State private var finderSettings: Set<FinderIntegration.Setting> = []
+    @State private var changingFinderSetting: FinderIntegration.Setting?
+    @State private var finderIntegrationError: (setting: FinderIntegration.Setting, detail: String)?
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var iconPreferences = AppIconPreferences.shared
     @ObservedObject private var shelfPanel = FileShelfPanel.shared
@@ -262,42 +262,56 @@ struct SettingsView: View {
     private var associationsSettings: some View {
         Form {
             Section(L("settings.finder.section", "系统集成")) {
-                Toggle(L("settings.finder.toggle", "用 LeafFiles 打开文件夹和处理「在访达中显示」"),
-                       isOn: Binding(get: { usesLeafFilesForFinder }, set: changeFinderIntegration))
-                    .disabled(isChangingFinderIntegration)
+                finderToggle(.reveal)
                     .accessibilityIdentifier("settings.finder.integration")
-                Text(L("settings.finder.hint", "更改后请重新打开发起操作的应用。直接调用访达的应用仍会使用访达。"))
+                finderToggle(.folders)
+                    .accessibilityIdentifier("settings.finder.folders")
+                Text(L("settings.finder.independentHint", "更改定位设置后，请重新打开来源应用。默认打开文件夹由 macOS 单独管理，可能需要系统确认。"))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             associationsSection
         }
         .formStyle(.grouped)
-        .onAppear { usesLeafFilesForFinder = FinderIntegration.isEnabled }
+        .onAppear { refreshFinderSettings() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !isChangingFinderIntegration { usesLeafFilesForFinder = FinderIntegration.isEnabled }
+            if changingFinderSetting == nil { refreshFinderSettings() }
         }
-        .alert(L("settings.finder.error", "无法更改系统文件浏览设置"), isPresented: Binding(
+        .alert(finderIntegrationError?.setting.errorTitle ?? "", isPresented: Binding(
             get: { finderIntegrationError != nil }, set: { if !$0 { finderIntegrationError = nil } }
         )) {
             Button(L("button.ok", "好"), role: .cancel) { finderIntegrationError = nil }
         } message: {
-            Text(finderIntegrationError ?? "")
+            Text(finderIntegrationError?.detail ?? "")
         }
     }
 
-    private func changeFinderIntegration(_ enabled: Bool) {
-        guard !isChangingFinderIntegration else { return }
-        isChangingFinderIntegration = true
+    private func finderToggle(_ setting: FinderIntegration.Setting) -> some View {
+        Toggle(setting.title, isOn: Binding(get: { finderSettings.contains(setting) },
+                                            set: { changeFinderIntegration($0, for: setting) }))
+            .disabled(changingFinderSetting != nil)
+    }
+
+    private func refreshFinderSettings() {
+        finderSettings = Set([.reveal, .folders].filter { FinderIntegration.isEnabled($0) })
+    }
+
+    private func changeFinderIntegration(_ enabled: Bool, for setting: FinderIntegration.Setting) {
+        guard changingFinderSetting == nil else { return }
+        changingFinderSetting = setting
         Task { @MainActor in
             defer {
-                usesLeafFilesForFinder = FinderIntegration.isEnabled
-                isChangingFinderIntegration = false
+                refreshFinderSettings()
+                changingFinderSetting = nil
             }
             do {
-                try await FinderIntegration.setEnabled(enabled)
+                try await FinderIntegration.setEnabled(enabled, for: setting)
             } catch {
-                finderIntegrationError = error.localizedDescription
+                let failure = error as NSError
+                let detail = setting == .folders
+                    ? L("settings.finder.folders.refused", "macOS 未应用文件夹关联。你仍可单独更改「在访达中显示」的设置。")
+                    : failure.localizedDescription
+                finderIntegrationError = (setting, "\(detail)\n\(failure.domain) (\(failure.code))")
             }
         }
     }

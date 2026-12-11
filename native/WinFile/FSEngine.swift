@@ -166,6 +166,7 @@ final class FSEngine: ObservableObject {
     @Published private(set) var unavailableFavoritePaths: Set<String> = []
     @Published private(set) var categoryCounts: [FileCategory: Int] = [:]
     @Published private(set) var countingCategories = false
+    @Published private(set) var ejectingVolumePaths: Set<String> = []
     @Published var lastError: String?
 
     /// 用户添加的常用文件夹（本地版直接记录路径，无需沙盒书签）
@@ -259,6 +260,21 @@ final class FSEngine: ObservableObject {
         refreshFavoriteAvailability()
         scheduleCategoryCount(force: true)
         NotificationCenter.default.post(name: .winFileVolumesChanged, object: self)
+    }
+
+    func isEjectingVolume(at url: URL) -> Bool {
+        ejectingVolumePaths.contains(url.standardizedFileURL.path)
+    }
+
+    func ejectVolume(at url: URL, using eject: @escaping @Sendable (URL) throws -> Void = {
+        try NSWorkspace.shared.unmountAndEjectDevice(at: $0)
+    }) async throws -> Bool {
+        let path = url.standardizedFileURL.path
+        guard !ejectingVolumePaths.contains(path) else { return false }
+        ejectingVolumePaths.insert(path)
+        defer { ejectingVolumePaths.remove(path) }
+        try await Task.detached(priority: .userInitiated) { try eject(url) }.value
+        return true
     }
 
     // MARK: - 常用文件夹

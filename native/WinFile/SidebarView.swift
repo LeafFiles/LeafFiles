@@ -240,7 +240,9 @@ struct SidebarView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if volume.isEjectable {
-                        VolumeEjectButton(name: volume.name) { model.ejectVolume(at: volume.url, name: volume.name) }
+                        VolumeEjectButton(name: volume.name, isEjecting: engine.isEjectingVolume(at: volume.url)) {
+                            model.ejectVolume(at: volume.url, name: volume.name)
+                        }
                     }
                 }
                     .tag(SidebarSelection.folder(volume.url))
@@ -248,6 +250,7 @@ struct SidebarView: View {
                     .contextMenu {
                         if volume.isEjectable {
                             Button(L("drive.eject", "弹出")) { model.ejectVolume(at: volume.url, name: volume.name) }
+                                .disabled(engine.isEjectingVolume(at: volume.url))
                         }
                     }
             }

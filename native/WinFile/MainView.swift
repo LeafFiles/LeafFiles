@@ -27,7 +27,7 @@ struct MainView: View {
     @State private var tabFrames: [UUID: CGRect] = [:]
     @State private var draggingTabID: UUID?
     @State private var dragTargetID: UUID?
-    @State private var splitAxis: BrowserSplitAxis = .sideBySide
+    private var splitAxis: BrowserSplitAxis { tabManager.activeSplitGroup?.axis ?? .sideBySide }
 
     /// 兼容旧测试入口
     static var currentTabManager: TabManager? { WindowBridge.shared.tabManager }
@@ -429,9 +429,13 @@ struct MainView: View {
         let rows = tabManager.tabStripRows(width: width - 20, controlsWidth: controlsWidth)
         return VStack(alignment: .leading, spacing: 3) {
             ForEach(rows.indices, id: \.self) { index in
-                HStack(spacing: 4) {
-                    ForEach(rows[index]) { tab in
-                        tabChip(tab, grouped: tabManager.splitTabIDs.contains(tab.id))
+                HStack(spacing: 5) {
+                    ForEach(tabStripSections(in: rows[index])) { section in
+                        if let group = section.group {
+                            splitTabStripGroup(group, tabs: section.tabs)
+                        } else if let tab = section.tabs.first {
+                            tabChip(tab)
+                        }
                     }
                     Spacer(minLength: 0)
                     if index == rows.startIndex {
@@ -445,6 +449,52 @@ struct MainView: View {
         .coordinateSpace(name: "tabStrip")
         .onPreferenceChange(TabFramePreferenceKey.self) { tabFrames = $0 }
         .background(BrowserInteractionBoundary())
+    }
+
+    private func tabStripSections(in row: [WinFileTab]) -> [TabStripSection] {
+        var sections: [TabStripSection] = []
+        for tab in row {
+            let group = tabManager.splitGroup(containing: tab.id)
+            if let group, let last = sections.indices.last, sections[last].group?.id == group.id {
+                sections[last].tabs.append(tab)
+            } else {
+                sections.append(TabStripSection(group: group, tabs: [tab]))
+            }
+        }
+        return sections
+    }
+
+    private func splitTabStripGroup(_ group: BrowserSplitGroup, tabs: [WinFileTab]) -> some View {
+        let marker = Color(nsColor: group.color.swatch)
+        let neutral = group.color == .standard
+        let title = L("split.group", "分屏组")
+        return HStack(spacing: 2) {
+            Button {
+                if tabManager.activeSplitGroup?.id != group.id, let first = tabs.first { selectTab(first) }
+            } label: {
+                Image(systemName: group.axis.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(neutral ? .secondary : marker)
+                    .frame(width: 22, height: 20)
+                    .background(marker.opacity(neutral ? 0.10 : 0.17), in: RoundedRectangle(cornerRadius: 5))
+            }
+            .buttonStyle(.plain)
+            .leafButtonHelp(title, detail: L("split.group.help", "点击切换到此分屏组，右键更改颜色。"))
+            .accessibilityLabel(title)
+            .accessibilityValue(group.color.title)
+            .accessibilityIdentifier("tabs.split.group")
+            .contextMenu { SplitGroupColorMenu(manager: tabManager, group: group) }
+            ForEach(tabs) { tab in tabChip(tab, group: group) }
+        }
+        .padding(.horizontal, 2)
+        .background(neutral ? InterfaceStyle.softAccent : marker.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(alignment: .bottom) {
+            Capsule()
+                .fill(marker.opacity(neutral ? 0.55 : 0.9))
+                .frame(height: 2)
+                .padding(.horizontal, 5)
+                .allowsHitTesting(false)
+        }
     }
 
     private var tabStripControls: some View {
@@ -480,7 +530,8 @@ struct MainView: View {
 
     private var splitMenu: some View {
         let panes = tabManager.splitTabs
-        let available = tabs.filter { $0.id != activeTab.id && !tabManager.splitTabIDs.contains($0.id) }
+        let available = tabs.filter { $0.id != activeTab.id && tabManager.splitGroup(containing: $0.id) == nil }
+        let otherGroups = tabManager.splitGroups.filter { $0 != tabManager.activeSplitGroup }
         return Menu {
             if panes.isEmpty {
                 ForEach(BrowserSplitAxis.allCases, id: \.self) { axis in
@@ -502,18 +553,14 @@ struct MainView: View {
             } else {
                 if panes.count < TabManager.maximumSplitTabs {
                     Button(L("split.addNew", "新建标签页并加入分屏")) { addToSplit(tabManager.newTab(activate: false)) }
-                    let ungrouped = tabs.filter { !tabManager.splitTabIDs.contains($0.id) }
-                    if !ungrouped.isEmpty {
+                    if !available.isEmpty {
                         Menu(L("split.addExisting", "将已有标签页加入分屏")) {
-                            ForEach(ungrouped) { tab in Button(tab.title) { addToSplit(tab) } }
+                            ForEach(available) { tab in Button(tab.title) { addToSplit(tab) } }
                         }
                     }
                     Divider()
                 }
-                if !isSplitDisplayed, let first = panes.first {
-                    Button(L("split.show", "返回分屏")) { selectTab(first) }
-                }
-                Button { splitAxis = splitAxis.other } label: {
+                Button { tabManager.setSplitTabs(tabManager.splitTabIDs, axis: splitAxis.other) } label: {
                     Label(panes.count == 2 ? splitAxis.other.title : L("split.rotate", "切换分屏排列"), systemImage: splitAxis.other.symbol)
                 }
                 if panes.count == 2 {
@@ -521,15 +568,28 @@ struct MainView: View {
                     Button(L("compare.title", "比较两栏")) { splitAction(panes[0], panes[1], compare: true) }
                 }
             }
+            if !otherGroups.isEmpty {
+                Divider()
+                Menu(L("split.switchGroup", "切换分屏组")) {
+                    ForEach(otherGroups) { group in
+                        let members = group.tabIDs.compactMap { id in tabs.first { $0.id == id } }
+                        if let first = members.first {
+                            Button { selectTab(first) } label: {
+                                Label(members.map(\.title).joined(separator: " · "), systemImage: group.axis.symbol)
+                            }
+                        }
+                    }
+                }
+            }
         } label: {
             Image(systemName: panes.count > 2 ? "rectangle.split.2x2" : splitAxis.symbol).frame(width: 22, height: 22)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .leafButtonHelp(L("split.menu", "分屏"), detail: L("tabs.split.open.detail", "同时查看两个至四个标签页。"))
+        .leafButtonHelp(L("split.menu", "分屏"), detail: L("tabs.split.groups.detail", "创建或切换分屏组，每组可同时查看两个至四个标签页。"))
         .accessibilityIdentifier("tabs.split.toggle")
     }
 
-    private func tabChip(_ tab: WinFileTab, grouped: Bool = false) -> some View {
+    private func tabChip(_ tab: WinFileTab, group: BrowserSplitGroup? = nil) -> some View {
         TabChipView(tab: tab, manager: tabManager,
                     onSelect: { selectTab(tab) }, onClose: { closeTab(tab) },
                     onCloseOthers: { closeOtherTabs(keeping: tab) }, onNew: { newTab() },
@@ -540,7 +600,7 @@ struct MainView: View {
                         }
                     },
                     onMerge: { BrowserWindowCommands.shared.mergeOtherWindows(into: tabManager) },
-                    onSplit: splitTabAction(for: tab), isDropTargeted: dragTargetID == tab.id, grouped: grouped)
+                    onSplit: splitTabAction(for: tab), isDropTargeted: dragTargetID == tab.id, group: group)
             .background(GeometryReader { proxy in
                 Color.clear.preference(key: TabFramePreferenceKey.self,
                     value: [tab.id: proxy.frame(in: .named("tabStrip"))])
@@ -807,13 +867,11 @@ struct MainView: View {
     private func openWorkspace(_ pair: SavedPanePair) {
         let restored = tabManager.openWorkspace(pair)
         guard let (left, right) = restored else { dialog = .repairPair(pair); return }
-        splitAxis = pair.stacked ? .stacked : .sideBySide
-        tabManager.setSplitTabs([left.id, right.id])
+        tabManager.setSplitTabs([left.id, right.id], axis: pair.stacked ? .stacked : .sideBySide)
     }
 
     private func startSplit(with other: WinFileTab, axis: BrowserSplitAxis = .sideBySide) {
-        splitAxis = axis
-        tabManager.setSplitTabs([activeTab.id, other.id])
+        tabManager.setSplitTabs([activeTab.id, other.id], axis: axis)
     }
 
     private func addToSplit(_ tab: WinFileTab) {
@@ -823,11 +881,10 @@ struct MainView: View {
 
     private func splitTabAction(for tab: WinFileTab) -> (title: String, action: () -> Void)? {
         let ids = tabManager.splitTabIDs
-        if ids.contains(tab.id) {
+        if tabManager.splitGroup(containing: tab.id) != nil {
             return (L("split.removeTab", "从分屏移除标签页"), {
-                let remaining = ids.filter { $0 != tab.id }
-                tabManager.setSplitTabs(remaining)
-                if tab.id == activeTab.id, let next = tabManager.splitTabs.first { selectTab(next) }
+                resetTransientState()
+                tabManager.removeFromSplit(tab)
             })
         }
         if !ids.isEmpty, ids.count < TabManager.maximumSplitTabs {
@@ -1096,7 +1153,7 @@ struct TabChipView: View {
     let onMerge: () -> Void
     let onSplit: (title: String, action: () -> Void)?
     let isDropTargeted: Bool
-    var grouped = false
+    var group: BrowserSplitGroup? = nil
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovering = false
 
@@ -1159,8 +1216,8 @@ struct TabChipView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 7)
-                .fill(isActive ? InterfaceStyle.canvas : (grouped || isHovering ? InterfaceStyle.softAccent : Color.clear))
-                .shadow(color: .black.opacity(isActive && !grouped ? 0.08 : 0), radius: 1.5, y: 1)
+                .fill(isActive ? InterfaceStyle.canvas : (isHovering ? InterfaceStyle.softAccent : Color.clear))
+                .shadow(color: .black.opacity(isActive && group == nil ? 0.08 : 0), radius: 1.5, y: 1)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 7)
@@ -1177,6 +1234,7 @@ struct TabChipView: View {
             Divider()
             if let onSplit {
                 Button(onSplit.title, action: onSplit.action)
+                if let group { SplitGroupColorMenu(manager: manager, group: group) }
                 Divider()
             }
             Button(L("tab.detach", "移到新窗口")) { onDetach() }.disabled(manager.count <= 1)
@@ -1195,6 +1253,68 @@ struct TabChipView: View {
             TabChipFrameReporter(id: tab.id)
                 .allowsHitTesting(false)
         )
+    }
+}
+
+private struct TabStripSection: Identifiable {
+    let group: BrowserSplitGroup?
+    var tabs: [WinFileTab]
+    var id: UUID { tabs[0].id }
+}
+
+private struct SplitGroupColorMenu: View {
+    let manager: TabManager
+    let group: BrowserSplitGroup
+
+    var body: some View {
+        Menu(L("split.group.color", "分屏组颜色")) {
+            ForEach(BrowserSplitColor.allCases, id: \.self) { color in
+                Toggle(isOn: Binding(get: { group.color == color }, set: { selected in
+                    if selected { manager.setSplitGroupColor(color, for: group.id) }
+                })) {
+                    Label { Text(color.title) } icon: { Image(nsImage: color.menuSwatch) }
+                }
+                .accessibilityIdentifier("tabs.split.color.\(color.rawValue)")
+            }
+        }
+    }
+}
+
+private extension BrowserSplitColor {
+    var title: String {
+        switch self {
+        case .standard: return L("split.group.color.standard", "默认")
+        case .blue: return L("split.group.color.blue", "蓝色")
+        case .green: return L("split.group.color.green", "绿色")
+        case .teal: return L("split.group.color.teal", "青色")
+        case .yellow: return L("split.group.color.yellow", "黄色")
+        case .orange: return L("split.group.color.orange", "橙色")
+        case .red: return L("split.group.color.red", "红色")
+        case .purple: return L("split.group.color.purple", "紫色")
+        case .pink: return L("split.group.color.pink", "粉色")
+        }
+    }
+
+    var swatch: NSColor {
+        switch self {
+        case .standard: return .secondaryLabelColor
+        case .blue: return .systemBlue
+        case .green: return .systemGreen
+        case .teal: return .systemTeal
+        case .yellow: return .systemYellow
+        case .orange: return .systemOrange
+        case .red: return .systemRed
+        case .purple: return .systemPurple
+        case .pink: return .systemPink
+        }
+    }
+
+    var menuSwatch: NSImage {
+        NSImage(size: NSSize(width: 13, height: 13), flipped: false) { rect in
+            swatch.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
     }
 }
 

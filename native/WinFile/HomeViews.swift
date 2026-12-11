@@ -394,12 +394,12 @@ struct ThisPCView: View {
                         }.padding(.vertical, 12)
                     } else {
                         if let startup = model.drives.first(where: \.isRoot) {
-                            DriveCard(drive: startup, model: model)
+                            DriveCard(drive: startup, model: model, engine: engine)
                         }
                         let volumes = model.drives.filter { !$0.isRoot }
                         if !volumes.isEmpty {
                             LazyVGrid(columns: columns, spacing: 10) {
-                                ForEach(volumes) { drive in DriveCard(drive: drive, model: model) }
+                                ForEach(volumes) { drive in DriveCard(drive: drive, model: model, engine: engine) }
                             }
                         } else if model.drives.isEmpty {
                             Text(L("thispc.drives.subtitle", "%d 个驱动器", 0)).foregroundStyle(.secondary)
@@ -435,6 +435,7 @@ struct ThisPCView: View {
 private struct DriveCard: View {
     let drive: DriveInfo
     @ObservedObject var model: BrowserModel
+    @ObservedObject var engine: FSEngine
     @State private var hovering = false
     @State private var showInfo = false
 
@@ -486,7 +487,9 @@ private struct DriveCard: View {
         .buttonStyle(LocationCardStyle(hovering: hovering)).onHover { hovering = $0 }.leafHelp(drive.url.path)
         .overlay(alignment: .topTrailing) {
             if drive.isEjectable && !drive.isRoot {
-                VolumeEjectButton(name: drive.name) { model.ejectVolume(at: drive.url, name: drive.name) }
+                VolumeEjectButton(name: drive.name, isEjecting: engine.isEjectingVolume(at: drive.url)) {
+                    model.ejectVolume(at: drive.url, name: drive.name)
+                }
                     .padding(10)
             }
         }
@@ -496,6 +499,7 @@ private struct DriveCard: View {
             if drive.isEjectable && !drive.isRoot {
                 Divider()
                 Button(L("drive.eject", "弹出")) { model.ejectVolume(at: drive.url, name: drive.name) }
+                    .disabled(engine.isEjectingVolume(at: drive.url))
             }
             Divider()
             Button(L("action.copyPath", "复制完整路径")) {
@@ -524,17 +528,21 @@ private struct DriveCard: View {
 
 struct VolumeEjectButton: View {
     let name: String
+    let isEjecting: Bool
     let action: () -> Void
 
     var body: some View {
-        let title = L("drive.ejectNamed", "弹出「%@」", name)
+        let title = isEjecting ? L("drive.ejectingNamed", "正在弹出「%@」", name) : L("drive.ejectNamed", "弹出「%@」", name)
         Button(action: action) {
-            Image(systemName: "eject")
-                .font(.caption)
+            Group {
+                if isEjecting { ProgressView().controlSize(.mini) }
+                else { Image(systemName: "eject").font(.caption) }
+            }
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .disabled(isEjecting)
         .leafHelp(title)
         .accessibilityLabel(title)
         .accessibilityIdentifier("volume.eject")

@@ -4,6 +4,30 @@ import AppKit
 import Combine
 import Foundation
 
+enum BrowserSplitAxis: CaseIterable, Hashable {
+    case sideBySide, stacked
+
+    var other: Self { self == .sideBySide ? .stacked : .sideBySide }
+    var symbol: String { self == .sideBySide ? "rectangle.split.2x1" : "rectangle.split.1x2" }
+    var title: String {
+        self == .sideBySide ? L("split.open", "左右分屏") : L("split.stacked", "上下分屏")
+    }
+    var newTabTitle: String {
+        self == .sideBySide ? L("split.newSideBySide", "新建标签页并左右分屏") : L("split.newStacked", "新建标签页并上下分屏")
+    }
+}
+
+enum BrowserSplitColor: String, CaseIterable {
+    case standard, blue, green, teal, yellow, orange, red, purple, pink
+}
+
+struct BrowserSplitGroup: Identifiable, Equatable {
+    let id = UUID()
+    var tabIDs: [UUID]
+    var axis: BrowserSplitAxis
+    var color: BrowserSplitColor = .standard
+}
+
 @MainActor
 final class WinFileTab: ObservableObject, Identifiable {
     let id = UUID()
@@ -57,8 +81,12 @@ final class TabManager: ObservableObject {
     @Published private(set) var tabs: [WinFileTab] = [] {
         didSet {
             let live = Set(tabs.map(\.id))
-            if splitTabIDs.contains(where: { !live.contains($0) }) {
-                setSplitTabs(splitTabIDs.filter(live.contains))
+            if splitGroups.contains(where: { !$0.tabIDs.allSatisfy(live.contains) }) {
+                updateSplitGroups(splitGroups.map { group in
+                    var group = group
+                    group.tabIDs.removeAll { !live.contains($0) }
+                    return group
+                })
             }
         }
     }
@@ -78,21 +106,78 @@ final class TabManager: ObservableObject {
     private var additionalVisibleIDs: Set<UUID> = []
 
     static let maximumSplitTabs = 4
-    @Published private(set) var splitTabIDs: [UUID] = []
+    @Published private(set) var splitGroups: [BrowserSplitGroup] = []
 
+    func splitGroup(containing id: UUID) -> BrowserSplitGroup? {
+        splitGroups.first { $0.tabIDs.contains(id) }
+    }
+
+    var activeSplitGroup: BrowserSplitGroup? { activeID.flatMap(splitGroup(containing:)) }
+    var splitTabIDs: [UUID] { activeSplitGroup?.tabIDs ?? [] }
     var splitTabs: [WinFileTab] { splitTabIDs.compactMap { id in tabs.first { $0.id == id } } }
-    var isSplitDisplayed: Bool { activeID.map(splitTabIDs.contains) ?? false }
+    var isSplitDisplayed: Bool { activeSplitGroup != nil }
 
-    func setSplitTabs(_ ids: [UUID]) {
+    func setSplitTabs(_ ids: [UUID], axis: BrowserSplitAxis? = nil) {
         var unique = Set<UUID>()
         let live = Set(tabs.map(\.id))
-        let valid = ids.filter { live.contains($0) && unique.insert($0).inserted }
-        splitTabIDs = valid.count >= 2 ? Array(valid.prefix(Self.maximumSplitTabs)) : []
+        let valid = Array(ids.filter { live.contains($0) && unique.insert($0).inserted }.prefix(Self.maximumSplitTabs))
+        let activeGroup = activeSplitGroup
+        let selected = valid.count >= 2 ? Set(valid) : []
+        var groups = splitGroups.filter { $0 != activeGroup }.map { group in
+            var group = group
+            group.tabIDs.removeAll(where: selected.contains)
+            return group
+        }
+        if valid.count >= 2 {
+            var group = activeGroup ?? BrowserSplitGroup(tabIDs: valid, axis: .sideBySide)
+            group.tabIDs = valid
+            if let axis { group.axis = axis }
+            groups.insert(group, at: splitGroups.firstIndex { $0 == activeGroup } ?? groups.endIndex)
+        }
+        updateSplitGroups(groups)
+    }
+
+    func setSplitGroupColor(_ color: BrowserSplitColor, for id: UUID) {
+        guard let index = splitGroups.firstIndex(where: { $0.id == id }), splitGroups[index].color != color else { return }
+        splitGroups[index].color = color
+    }
+
+    func removeFromSplit(_ tab: WinFileTab) {
+        guard let index = splitGroups.firstIndex(where: { $0.tabIDs.contains(tab.id) }) else { return }
+        var groups = splitGroups
+        groups[index].tabIDs.removeAll { $0 == tab.id }
+        let remaining = groups[index].tabIDs
+        updateSplitGroups(groups)
+        if tab.id == activeID, remaining.count >= 2, let next = remaining.first {
+            activeID = next
+        }
+    }
+
+    private func updateSplitGroups(_ groups: [BrowserSplitGroup]) {
+        let valid = groups.filter { $0.tabIDs.count >= 2 }
+        guard splitGroups != valid else { return }
+        splitGroups = valid
+        let arranged = tabBlocks(in: tabs).flatMap { $0 }
+        if arranged.map(\.id) != tabs.map(\.id) {
+            tabs = arranged
+            scheduleSave()
+        }
         updateVisibleSplitTabs()
     }
 
+    private func tabBlocks(in ordered: [WinFileTab]) -> [[WinFileTab]] {
+        var included = Set<UUID>()
+        return ordered.compactMap { tab in
+            guard included.insert(tab.id).inserted else { return nil }
+            guard let group = splitGroup(containing: tab.id) else { return [tab] }
+            let members = ordered.filter { $0.isPinned == tab.isPinned && group.tabIDs.contains($0.id) }
+            included.formUnion(members.map(\.id))
+            return members
+        }
+    }
+
     private func updateVisibleSplitTabs() {
-        setAdditionalVisibleTabs(isSplitDisplayed ? Set(splitTabIDs) : [])
+        setAdditionalVisibleTabs(Set(splitTabIDs))
     }
 
     private func setAdditionalVisibleTabs(_ ids: Set<UUID>) {
@@ -309,7 +394,7 @@ final class TabManager: ObservableObject {
             activeID = replacement.id
             return
         }
-        let nextSplitTab = splitTabIDs.contains(tab.id) ? splitTabIDs.first(where: { $0 != tab.id }) : nil
+        let nextSplitTab = splitGroup(containing: tab.id)?.tabIDs.first { $0 != tab.id }
         tabs.remove(at: index)
         if activeID == tab.id {
             activeID = nextSplitTab ?? tabs[min(index, tabs.count - 1)].id
@@ -336,20 +421,30 @@ final class TabManager: ObservableObject {
     func togglePin(_ tab: WinFileTab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
         tab.isPinned.toggle()
-        tabs = tabs.filter(\.isPinned) + tabs.filter { !$0.isPinned }
+        tabs = tabBlocks(in: tabs.filter(\.isPinned) + tabs.filter { !$0.isPinned }).flatMap { $0 }
         scheduleSave()
     }
 
-    /// Reordering stays within the pinned or unpinned group and keeps selection intact.
+    /// Move a split group together when crossing another group or a standalone tab.
     @discardableResult
     func moveTab(_ id: UUID, over targetID: UUID) -> Bool {
-        guard let source = tabs.firstIndex(where: { $0.id == id }),
-              let target = tabs.firstIndex(where: { $0.id == targetID }),
-              source != target, tabs[source].isPinned == tabs[target].isPinned else { return false }
-        var reordered = tabs
-        let tab = reordered.remove(at: source)
-        reordered.insert(tab, at: target)
-        tabs = reordered
+        guard id != targetID else { return false }
+        var blocks = tabBlocks(in: tabs)
+        guard let source = blocks.firstIndex(where: { $0.contains { $0.id == id } }),
+              let target = blocks.firstIndex(where: { $0.contains { $0.id == targetID } }),
+              blocks[source].first?.isPinned == blocks[target].first?.isPinned else { return false }
+        if source == target {
+            var block = blocks[source]
+            guard let from = block.firstIndex(where: { $0.id == id }),
+                  let to = block.firstIndex(where: { $0.id == targetID }) else { return false }
+            let tab = block.remove(at: from)
+            block.insert(tab, at: to)
+            blocks[source] = block
+        } else {
+            let block = blocks.remove(at: source)
+            blocks.insert(block, at: target)
+        }
+        tabs = blocks.flatMap { $0 }
         scheduleSave()
         return true
     }
@@ -372,11 +467,12 @@ final class TabManager: ObservableObject {
     func transfer(_ tab: WinFileTab, to destination: TabManager, replacePlaceholder: Bool = false) -> Bool {
         guard destination !== self, tabs.count > 1 || !includedInSession,
               let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return false }
+        let nextSplitTab = splitGroup(containing: tab.id)?.tabIDs.first { $0 != tab.id }
         var remaining = tabs
         remaining.remove(at: index)
         if !remaining.isEmpty {
             tabs = remaining
-            if activeID == tab.id { activeID = remaining[min(index, remaining.count - 1)].id }
+            if activeID == tab.id { activeID = nextSplitTab ?? remaining[min(index, remaining.count - 1)].id }
         }
         tab.model.tabManager = destination
         var targetTabs = replacePlaceholder ? [] : destination.tabs
@@ -420,9 +516,21 @@ final class TabManager: ObservableObject {
         let priority = Set([active] + group.prefix(capacity - 1))
         let ordinary = Set(tabs.lazy.filter { !priority.contains($0.id) }.prefix(capacity - priority.count).map(\.id))
         let visible = tabs.filter { priority.contains($0.id) || ordinary.contains($0.id) }
-        var rows = [Array(visible.prefix(firstRow))]
-        for start in stride(from: firstRow, to: visible.count, by: columns) {
-            rows.append(Array(visible[start..<min(start + columns, visible.count)]))
+        var rows: [[WinFileTab]] = []
+        var start = 0
+        for row in 0..<3 where start < visible.count {
+            var end = min(start + (row == 0 ? firstRow : columns), visible.count)
+            if row < 2, end < visible.count, let group = splitGroup(containing: visible[end].id),
+               group.tabIDs.contains(visible[end - 1].id) {
+                var groupStart = end
+                while groupStart > start && group.tabIDs.contains(visible[groupStart - 1].id) { groupStart -= 1 }
+                let continuation = visible[end...].prefix { group.tabIDs.contains($0.id) }.count
+                let fitsNextRow = end - groupStart + continuation <= columns
+                let fitsInRemainingRows = visible.count - groupStart <= (2 - row) * columns
+                if (groupStart > start || row == 0) && fitsNextRow && fitsInRemainingRows { end = groupStart }
+            }
+            rows.append(Array(visible[start..<end]))
+            start = end
         }
         return rows
     }
