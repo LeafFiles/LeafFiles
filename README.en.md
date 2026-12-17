@@ -55,7 +55,13 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.3
+## What’s new in v3.0.4
+
+Leave the startup folder blank to restore split groups, colors and divider positions when you reopen LeafFiles. When LeafFiles handles **Show in Finder**, the folder button in your browser’s downloads selects the archive in its parent folder. Double-click it or press Space to preview it.
+
+[Full v3.0.4 release notes](docs/releases/v3.0.4.md#english)
+
+### v3.0.3
 
 Create multiple split groups in one window, each with its own layout and color. Right-click a group marker or any of its tabs to change the color. Disk ejection runs in the background, and **Show in Finder** handling and default folder opening are configured separately.
 
@@ -354,7 +360,7 @@ Right-click a sidebar category and choose Scan Settings to configure locations a
 - A shared file clipboard works across tabs and accepts files copied in Finder. A system clipboard change invalidates an old cut.
 - Local copy/move tasks show progress, cancellation, and per-item outcomes. Cancellation takes effect after the current native file operation completes. Uncommitted copy staging is removed; completed items are retained. Name conflicts keep both items.
 - Command-Z undoes up to 30 rename/move operations from the current app session. Undo refuses to overwrite existing or replaced files and supports retry. Trash cleanup and permanent Android deletion are excluded.
-- With no fixed startup folder, the app restores the last window's tabs, active folder, ordering, and layout (up to 30 tabs). A configured startup folder takes precedence; missing paths fall back to Home.
+- With no fixed startup folder, LeafFiles restores tabs, the active folder, sort order, and view. It also restores split groups, pane order, orientation, colors, divider positions, and the active pane. Up to 30 tabs are saved, with priority given to the active split group. A configured startup folder takes precedence. Missing paths fall back to Home.
 - Folder sizes count logical bytes of ordinary files, including hidden contents, without following symlinks. Totals are marked partial if the initial 200,000-entry budget is reached, cancelled, or locations cannot be read. The budget can be expanded.
 - Android deletion is permanent and requires an explicit confirmation at every entry point.
 
@@ -604,6 +610,7 @@ No. Defaults set inside LeafFiles are stored only in LeafFiles's own preferences
 **How do I open files from Finder in LeafFiles?**
 
 - Right-click a supported archive and choose **Open With → LeafFiles** to preview it in a new tab. LeafFiles registers as an alternate viewer; you choose your default archive application.
+- With **Handle “Show in Finder” with LeafFiles** enabled, clicking the folder icon in a browser’s downloads opens the containing folder and selects the archive. macOS can send identical events for opening and revealing files, so requests from other apps or unknown senders also select the archive first. Double-click or press Space to preview it.
 - Select files or folders and choose **Services → Show in LeafFiles**. Each file is revealed and selected in a new tab; folders open in new tabs. Existing tabs are preserved, and multiple selections are supported.
 
 Service registration can take a moment. If the entry is missing, check **System Settings → Keyboard → Keyboard Shortcuts → Services** and enable it. Finder's service label follows the system language; LeafFiles's own menu bar follows its language preference immediately.

@@ -54,12 +54,25 @@ enum FinderIntegration {
                 guard let application, let expected = Bundle(url: application)?.bundleIdentifier else {
                     throw CocoaError(.fileNoSuchFile)
                 }
-                try await workspace.setDefaultApplication(at: application, toOpen: UTType.folder)
-                guard folderAppID == expected else {
-                    throw CocoaError(.fileWriteUnknown)
+                try await applyFolderHandler(expected: expected, read: { folderAppID }) {
+                    try await workspace.setDefaultApplication(at: application, toOpen: UTType.folder)
                 }
             }
         }
+    }
+
+    /// The completion and Launch Services' effective handler can change at different times.
+    /// Only read back the result, never repeat a system confirmation request.
+    static func applyFolderHandler(expected: String, read: () -> String?,
+                                   request: () async throws -> Void) async throws {
+        var failure: Error?
+        do { try await request() }
+        catch { failure = error }
+        for delay in [0, 100, 300, 600] {
+            if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) }
+            if read() == expected { return }
+        }
+        throw failure ?? CocoaError(.fileWriteUnknown)
     }
 
     static func change(_ enabled: Bool, for setting: Setting, appID: String, current: String?,

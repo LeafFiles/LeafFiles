@@ -94,10 +94,34 @@ struct SavedBrowserTab: Codable {
     }
 }
 
+/// Index into the saved tab list, since tab IDs are recreated on launch.
+struct SavedSplitGroup: Codable {
+    var indices: [Int]
+    var axis: String
+    var color: String
+    var ratios: [String: CGFloat]
+}
+
 struct SavedBrowserSession: Codable {
     var version = 1
     var tabs: [SavedBrowserTab]
     var activeIndex: Int
+    var splitGroups: [SavedSplitGroup]?
+
+    @MainActor func restoredGroups(for tabs: [WinFileTab]) -> [BrowserSplitGroup] {
+        var used = Set<Int>()
+        return (splitGroups ?? []).compactMap { group in
+            let indices = group.indices
+            guard (2...TabManager.maximumSplitTabs).contains(indices.count),
+                  indices.allSatisfy(tabs.indices.contains), Set(indices).count == indices.count,
+                  used.isDisjoint(with: indices) else { return nil }
+            used.formUnion(indices)
+            return BrowserSplitGroup(tabIDs: indices.map { tabs[$0].id },
+                                     axis: BrowserSplitAxis(rawValue: group.axis) ?? .sideBySide,
+                                     color: BrowserSplitColor(rawValue: group.color) ?? .standard,
+                                     ratios: group.ratios.filter { $0.value > 0 && $0.value < 1 })
+        }
+    }
 }
 
 @MainActor
@@ -112,15 +136,26 @@ final class BrowserSessionStore {
               saved.version == 1, !saved.tabs.isEmpty, saved.tabs.count <= 30 else { return nil }
         return saved
     }
-    func save(tabs: [WinFileTab], activeID: UUID?) {
-        var kept = Array(tabs.prefix(30))
-        if let active = tabs.first(where: { $0.id == activeID }), !kept.contains(where: { $0.id == activeID }), !kept.isEmpty {
-            kept[kept.count - 1] = active
+    func save(tabs: [WinFileTab], activeID: UUID?, splitGroups: [BrowserSplitGroup] = []) {
+        // Reserve space for the whole active split even when it straddles the limit.
+        let priority = Set(activeID.map { id in
+            splitGroups.first { $0.tabIDs.contains(id) }?.tabIDs ?? [id]
+        } ?? [])
+        let others = tabs.lazy.filter { !priority.contains($0.id) }.prefix(30 - priority.count)
+        let selected = priority.union(others.map(\.id))
+        let kept = tabs.filter { selected.contains($0.id) }
+        let indices = Dictionary(uniqueKeysWithValues: kept.enumerated().map { ($0.element.id, $0.offset) })
+        let groups = splitGroups.compactMap { group -> SavedSplitGroup? in
+            let members = group.tabIDs.compactMap { indices[$0] }
+            guard members.count >= 2 else { return nil }
+            return SavedSplitGroup(indices: members, axis: group.axis.rawValue,
+                                   color: group.color.rawValue, ratios: group.ratios)
         }
         let saved = SavedBrowserSession(tabs: kept.map { tab in
             var saved = SavedBrowserTab(model: tab.model); saved.pinned = tab.isPinned; return saved
         },
-                                       activeIndex: kept.firstIndex { $0.id == activeID } ?? 0)
+                                       activeIndex: kept.firstIndex { $0.id == activeID } ?? 0,
+                                       splitGroups: groups.isEmpty ? nil : groups)
         guard let data = try? JSONEncoder().encode(saved) else { return }
         defaults.set(data, forKey: Self.key)
     }

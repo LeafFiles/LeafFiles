@@ -1776,7 +1776,7 @@
 "settings.finder.section" = "系统集成";
 "settings.finder.reveal" = "用 LeafFiles 处理「在访达中显示」";
 "settings.finder.folders" = "默认用 LeafFiles 打开文件夹";
-"settings.finder.independentHint" = "更改定位设置后，请重新打开来源应用。默认打开文件夹由 macOS 单独管理，可能需要系统确认。";
+"settings.finder.independentHint" = "「在访达中显示」会在 LeafFiles 新标签页中定位文件。更改后请重启来源应用。默认打开文件夹仅影响直接打开目录的请求，需要 macOS 允许。";
 "settings.finder.reveal.error" = "无法更改系统文件定位设置";
 "settings.finder.folders.error" = "无法更改文件夹默认打开方式";
-"settings.finder.folders.refused" = "macOS 未应用文件夹关联。你仍可单独更改「在访达中显示」的设置。";
+"settings.finder.folders.refused" = "macOS 未更改默认应用。若只想定位文件，开启上方的「在访达中显示」即可。";

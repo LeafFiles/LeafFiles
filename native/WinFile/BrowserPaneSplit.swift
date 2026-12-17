@@ -105,10 +105,10 @@ struct MultiPaneTransferActions: View {
 /// Switching layout keeps the same native tab hosts in place.
 struct BrowserPaneSplit<First: View, Second: View>: View {
     let axis: BrowserSplitAxis
+    @Binding var ratio: CGFloat
     let first: First
     let second: Second
-    @State private var horizontalRatio: CGFloat = 0.5
-    @State private var verticalRatio: CGFloat = 0.5
+    @State private var dragRatio: CGFloat?
     @State private var dragStart: CGFloat?
     @Namespace private var coordinateSpace
     private let divider: CGFloat = 8
@@ -117,9 +117,8 @@ struct BrowserPaneSplit<First: View, Second: View>: View {
         GeometryReader { geometry in
             let horizontal = axis == .sideBySide
             let span = max(0, (horizontal ? geometry.size.width : geometry.size.height) - divider)
-            let ratio = horizontal ? $horizontalRatio : $verticalRatio
             let minimum = min(span / 2, horizontal ? 220 : 120)
-            let firstSize = max(minimum, min(span - minimum, span * ratio.wrappedValue))
+            let firstSize = max(minimum, min(span - minimum, span * (dragRatio ?? ratio)))
             let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 first.frame(width: horizontal ? firstSize : nil, height: horizontal ? nil : firstSize)
@@ -135,15 +134,19 @@ struct BrowserPaneSplit<First: View, Second: View>: View {
                         guard span > 0 else { return }
                         if dragStart == nil { dragStart = firstSize }
                         let delta = horizontal ? value.translation.width : value.translation.height
-                        ratio.wrappedValue = max(minimum, min(span - minimum, (dragStart ?? firstSize) + delta)) / span
+                        dragRatio = max(minimum, min(span - minimum, (dragStart ?? firstSize) + delta)) / span
                     }
-                    .onEnded { _ in dragStart = nil })
+                    .onEnded { _ in
+                        if let dragRatio { ratio = dragRatio }
+                        dragRatio = nil
+                        dragStart = nil
+                    })
                 .accessibilityElement()
                 .accessibilityLabel(L("split.divider", "分屏分隔条"))
                 .accessibilityAdjustableAction { direction in
                     guard span > 0 else { return }
                     let delta: CGFloat = direction == .increment ? 20 : -20
-                    ratio.wrappedValue = max(minimum, min(span - minimum, firstSize + delta)) / span
+                    ratio = max(minimum, min(span - minimum, firstSize + delta)) / span
                 }
                 second.frame(width: horizontal ? span - firstSize : nil, height: horizontal ? nil : span - firstSize)
             }

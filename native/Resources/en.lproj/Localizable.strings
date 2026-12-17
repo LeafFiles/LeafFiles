@@ -1758,7 +1758,7 @@
 "settings.finder.section" = "System Integration";
 "settings.finder.reveal" = "Handle “Show in Finder” with LeafFiles";
 "settings.finder.folders" = "Open Folders with LeafFiles by Default";
-"settings.finder.independentHint" = "Reopen the source app after changing the reveal setting. macOS manages the default folder app separately and may ask you to confirm the change.";
+"settings.finder.independentHint" = "“Show in Finder” locates files in a new LeafFiles tab. Restart the source app after changing this setting. The default folder app handles requests to open folders directly, subject to macOS approval.";
 "settings.finder.reveal.error" = "Could Not Change the System Reveal Setting";
 "settings.finder.folders.error" = "Could Not Change the Default Folder App";
-"settings.finder.folders.refused" = "macOS did not apply the folder association. You can still change the “Show in Finder” setting separately.";
+"settings.finder.folders.refused" = "macOS kept the current default app. To locate files, you only need to enable “Show in Finder” above.";

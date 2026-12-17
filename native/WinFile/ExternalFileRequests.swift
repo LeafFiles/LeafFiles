@@ -6,10 +6,8 @@ import CoreServices
 @MainActor
 final class ExternalFileRequests: NSObject {
     static let shared = ExternalFileRequests()
-    enum Intent { case open, reveal }
+    enum Intent { case open, openWithoutPreview, reveal }
     private var pending: [(urls: [URL], intent: Intent)] = []
-    private weak var browserWindow: NSWindow?
-    private weak var manager: TabManager?
     var collectFiles: ([URL]) -> Void = { FileShelfStore.shared.add($0) }
 
     static func revealLink(for path: String) -> URL? {
@@ -52,8 +50,23 @@ final class ExternalFileRequests: NSObject {
     }
 
     func receiveOpenEvents(_ urls: [URL]) {
-        receive(urls.filter(\.isFileURL), intent: .open)
+        let files = urls.filter(\.isFileURL)
+        if !files.isEmpty {
+            // Capture the sender while AppKit is dispatching the event, before a
+            // cold launch can queue it until the first browser window appears.
+            let pid = NSAppleEventManager.shared().currentAppleEvent?
+                .attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value
+            let sender = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+            receive(files, intent: Self.openIntent(isFileViewer: FinderIntegration.isEnabled(.reveal),
+                                                   senderBundleID: sender))
+        }
         receive(urls.compactMap(Self.fileURL(fromRevealLink:)), intent: .reveal)
+    }
+
+    // macOS can deliver "Show in Finder" to a replacement viewer as an ordinary
+    // open-documents event. Prefer selection unless Finder explicitly opened it.
+    static func openIntent(isFileViewer: Bool, senderBundleID: String?) -> Intent {
+        isFileViewer && senderBundleID != "com.apple.finder" ? .openWithoutPreview : .open
     }
 
     func registerRevealHandler() {
@@ -86,21 +99,15 @@ final class ExternalFileRequests: NSObject {
         drain()
     }
 
-    func register(_ manager: TabManager, window: NSWindow) {
-        self.manager = manager
-        browserWindow = window
-        drain()
-    }
-
-    private func drain() {
-        guard !pending.isEmpty, let manager = BrowserWindowCommands.shared.manager ?? manager,
-              let window = (NSApp.keyWindow.flatMap { BrowserWindowCommands.shared.manager(for: $0) === manager ? $0 : nil }) ?? browserWindow else { return }
+    func drain() {
+        guard !pending.isEmpty, let (window, manager) = BrowserWindowCommands.shared.preferredBrowser() else { return }
         let requests = pending
         pending.removeAll()
         manager.isShowingSettings = false
         for request in requests {
             Self.apply(request.urls, intent: request.intent, to: manager)
         }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -111,7 +118,7 @@ final class ExternalFileRequests: NSObject {
         for url in urls where url.isFileURL {
             do {
                 let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-                if values.isDirectory == true && (intent == .open || values.isPackage != true) {
+                if values.isDirectory == true && (intent != .reveal || values.isPackage != true) {
                     manager.newTab(startDirectory: url)
                 } else {
                     let tab = manager.newTab(startDirectory: url.deletingLastPathComponent())

@@ -265,6 +265,7 @@ enum NativeTestSuite {
             try testTabReordering(sandbox)
             try testExternalFileRequests(sandbox)
             testIndependentFinderIntegration()
+            testSplitSession(sandbox)
             try testSorting(sandbox)
             testAppData()
             testDoubleClickMechanism()
@@ -2500,6 +2501,75 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testSplitSession(_ sandbox: URL) {
+        print("\n[分屏会话恢复]")
+        let suite = "WinFileSplitSession-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = BrowserSessionStore(defaults: defaults)
+        let engine = FSEngine()
+        func restore() -> TabManager {
+            TabManager(engine: engine, startDirectory: nil, restoreSession: true, sessionStore: store)
+        }
+        let manager = restore()
+        let first = manager.activeTab
+        let second = manager.newTab(startDirectory: sandbox)
+        manager.togglePin(first)
+        manager.setSplitTabs([second.id, first.id], axis: .stacked)
+        manager.setSplitGroupColor(.green, for: manager.activeSplitGroup!.id)
+        manager.setSplitRatio(0.35, divider: .firstPair, for: manager.activeSplitGroup!)
+        let others = (0..<4).map { _ in manager.newTab(activate: false) }
+        manager.select(others[0])
+        manager.setSplitTabs(others.map(\.id))
+        manager.setSplitRatio(0.65, divider: .outer, for: manager.activeSplitGroup!)
+        manager.setSplitRatio(0.4, divider: .secondPair, for: manager.activeSplitGroup!)
+        manager.select(second)
+        manager.persistNow()
+
+        let restored = restore()
+        check("重启恢复分屏组、颜色和方向", restored.splitGroups.count == 2 &&
+              restored.activeSplitGroup?.color == .green && restored.activeSplitGroup?.axis == .stacked)
+        check("重启恢复分隔条位置", restored.activeSplitGroup?.ratio(.firstPair) == 0.35)
+        check("重启恢复当前栏的目录", restored.activeModel.currentDirectory?.path == sandbox.path)
+        check("分栏顺序独立于固定标签页顺序", restored.tabs.first?.isPinned == true &&
+              restored.splitTabIDs == [restored.tabs[1].id, restored.tabs[0].id])
+        check("仅恢复当前组的可见范围", restored.tabs.filter { restored.isVisible($0.model) }.count == 2)
+        restored.select(index: 4)
+        check("切换到后台分屏组恢复四栏", restored.splitTabIDs == restored.tabs.suffix(4).map(\.id))
+        check("四栏分隔条分别保存", restored.activeSplitGroup?.ratio(.outer) == 0.65 &&
+              restored.activeSplitGroup?.ratio(.firstPair) == 0.5 && restored.activeSplitGroup?.ratio(.secondPair) == 0.4)
+        restored.setSplitTabs([])
+        restored.persistNow()
+        let single = restore()
+        check("退出分屏后重启仍为单栏，保留其他组", !single.isSplitDisplayed && single.splitGroups.count == 1)
+        let fixed = TabManager(engine: engine, startDirectory: sandbox, restoreSession: true, sessionStore: store)
+        check("指定启动目录优先于分屏会话", fixed.count == 1 && !fixed.isSplitDisplayed)
+
+        guard var saved = store.load() else { check("读取分屏会话", false); return }
+        saved.splitGroups = nil
+        defaults.set(try? JSONEncoder().encode(saved), forKey: BrowserSessionStore.key)
+        let legacy = restore()
+        check("旧版会话恢复全部标签页且无分屏", legacy.count == 6 && legacy.splitGroups.isEmpty)
+        saved.splitGroups = [[0, 0], [1, 99], [0, 1], [1, 2], [2, 3, 4, 5]].map {
+            SavedSplitGroup(indices: $0, axis: "unknown", color: "unknown", ratios: [:])
+        }
+        defaults.set(try? JSONEncoder().encode(saved), forKey: BrowserSessionStore.key)
+        let recovered = restore()
+        check("忽略越界、重复及重叠分组，未知样式回退默认值", recovered.count == 6 &&
+              recovered.splitGroups.map { $0.tabIDs.count } == [2, 4] &&
+              recovered.activeSplitGroup?.axis == .sideBySide && recovered.activeSplitGroup?.color == .standard)
+
+        for _ in 0..<23 { legacy.newTab(activate: false) }
+        let last = (0..<4).map { _ in legacy.newTab(activate: false) }
+        legacy.select(last[2])
+        legacy.setSplitTabs(last.map(\.id))
+        legacy.persistNow()
+        let capped = restore()
+        check("会话达到上限时优先保留整个活动分屏组", capped.count == 30 &&
+              capped.splitTabIDs == capped.tabs.suffix(4).map(\.id) && capped.activeID == capped.tabs[28].id)
+    }
+
+    @MainActor
     private static func testIndependentFinderIntegration() {
         print("\n[独立系统集成设置]")
         let suite = "WinFileFinderIntegration-\(UUID())"
@@ -2514,7 +2584,11 @@ enum NativeTestSuite {
             do {
                 do {
                     try await FinderIntegration.change(true, for: .folders, appID: appID, current: folderHandler,
-                                                       defaults: defaults) { _ in throw CocoaError(.fileReadUnknown) }
+                                                       defaults: defaults) { _ in
+                        try await FinderIntegration.applyFolderHandler(expected: appID, read: { folderHandler }) {
+                            throw CocoaError(.fileReadUnknown)
+                        }
+                    }
                     check("系统拒绝修改文件夹关联时返回错误", false)
                 } catch {
                     check("系统拒绝修改文件夹关联时保留原状态",
@@ -2523,8 +2597,19 @@ enum NativeTestSuite {
                 try await FinderIntegration.change(true, for: .reveal, appID: appID, current: viewer,
                                                    defaults: defaults) { viewer = $0 }
                 check("文件夹关联失败后仍可单独开启定位", viewer == appID && folderHandler == "com.apple.finder")
+                var requests = 0, reads = 0
                 try await FinderIntegration.change(true, for: .folders, appID: appID, current: folderHandler,
-                                                   defaults: defaults) { folderHandler = $0 }
+                                                   defaults: defaults) { target in
+                    try await FinderIntegration.applyFolderHandler(expected: appID, read: {
+                        reads += 1
+                        if reads == 2 { folderHandler = target }
+                        return folderHandler
+                    }) {
+                        requests += 1
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                }
+                check("文件夹关联延迟生效时以实际结果为准且只请求一次", requests == 1 && folderHandler == appID)
                 try await FinderIntegration.change(false, for: .reveal, appID: appID, current: viewer,
                                                    defaults: defaults) { viewer = $0 }
                 check("关闭定位仅恢复原定位器", viewer == previous && folderHandler == appID)
@@ -2567,6 +2652,21 @@ enum NativeTestSuite {
         ExternalFileRequests.apply([archive], intent: .reveal, to: manager)
         check("显示压缩包只定位不预览", manager.activeModel.archivePreviewRequest == nil)
         check("定位保留待选文件", manager.activeModel.pendingSelectionID == FileItem.canonicalID(for: archive))
+        let browserIntent = ExternalFileRequests.openIntent(isFileViewer: true, senderBundleID: "com.google.Chrome")
+        let beforeReveal = manager.count
+        ExternalFileRequests.apply([archive], intent: browserIntent, to: manager)
+        waitFor { !manager.activeModel.isBusy }
+        check("浏览器通过普通打开事件定位压缩包时只选中文件",
+              manager.count == beforeReveal + 1 && manager.activeModel.currentDirectory == folder &&
+              manager.activeModel.selectedIDs == [FileItem.canonicalID(for: archive)] &&
+              manager.activeModel.archivePreviewRequest == nil)
+        check("接管定位时来源未知的压缩包不自动预览",
+              ExternalFileRequests.openIntent(isFileViewer: true, senderBundleID: nil) == .openWithoutPreview)
+        check("访达主动打开或未接管定位时保留压缩包预览",
+              ExternalFileRequests.openIntent(isFileViewer: true, senderBundleID: "com.apple.finder") == .open &&
+              ExternalFileRequests.openIntent(isFileViewer: false, senderBundleID: "com.google.Chrome") == .open)
+        manager.activeModel.previewArchive(archive)
+        check("定位后仍可主动预览同一压缩包", manager.activeModel.archivePreviewRequest?.archive == archive)
         ExternalFileRequests.apply([text], intent: .open, to: manager)
         check("外部普通文件只定位防止默认应用循环", manager.activeModel.archivePreviewRequest == nil && manager.activeModel.currentDirectory == folder)
         let executable = folder.appendingPathComponent("Windows 中文 & #%.exe")

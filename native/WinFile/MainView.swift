@@ -783,9 +783,9 @@ struct MainView: View {
     private var contentArea: some View {
         let panes = tabManager.splitTabs
         return ZStack {
-            if !panes.isEmpty {
+            if let group = tabManager.activeSplitGroup, !panes.isEmpty {
                 VStack(spacing: 0) {
-                    splitContent(panes)
+                    splitContent(panes, group: group)
                     if isSplitDisplayed {
                         splitTransferActions(panes)
                     }
@@ -813,15 +813,23 @@ struct MainView: View {
         }
     }
 
-    @ViewBuilder private func splitContent(_ panes: [WinFileTab]) -> some View {
+    private func ratio(_ divider: BrowserSplitGroup.Divider, in group: BrowserSplitGroup) -> Binding<CGFloat> {
+        Binding(get: { group.ratio(divider) },
+                set: { tabManager.setSplitRatio($0, divider: divider, for: group) })
+    }
+
+    @ViewBuilder private func splitContent(_ panes: [WinFileTab], group: BrowserSplitGroup) -> some View {
         if panes.count == 2 {
-            BrowserPaneSplit(axis: splitAxis, first: splitPane(panes[0]), second: splitPane(panes[1]))
+            BrowserPaneSplit(axis: group.axis, ratio: ratio(.firstPair, in: group),
+                             first: splitPane(panes[0]), second: splitPane(panes[1]))
         } else if panes.count >= 3 {
-            BrowserPaneSplit(axis: splitAxis.other,
-                first: BrowserPaneSplit(axis: splitAxis, first: splitPane(panes[0]), second: splitPane(panes[1])),
+            BrowserPaneSplit(axis: group.axis.other, ratio: ratio(.outer, in: group),
+                first: BrowserPaneSplit(axis: group.axis, ratio: ratio(.firstPair, in: group),
+                                        first: splitPane(panes[0]), second: splitPane(panes[1])),
                 second: Group {
                     if panes.count == 4 {
-                        BrowserPaneSplit(axis: splitAxis, first: splitPane(panes[2]), second: splitPane(panes[3]))
+                        BrowserPaneSplit(axis: group.axis, ratio: ratio(.secondPair, in: group),
+                                         first: splitPane(panes[2]), second: splitPane(panes[3]))
                     } else {
                         splitPane(panes[2])
                     }

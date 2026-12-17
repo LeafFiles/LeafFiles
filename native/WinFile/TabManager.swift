@@ -4,7 +4,7 @@ import AppKit
 import Combine
 import Foundation
 
-enum BrowserSplitAxis: CaseIterable, Hashable {
+enum BrowserSplitAxis: String, CaseIterable, Hashable {
     case sideBySide, stacked
 
     var other: Self { self == .sideBySide ? .stacked : .sideBySide }
@@ -22,10 +22,16 @@ enum BrowserSplitColor: String, CaseIterable {
 }
 
 struct BrowserSplitGroup: Identifiable, Equatable {
+    enum Divider: String { case firstPair, secondPair, outer }
+
     let id = UUID()
     var tabIDs: [UUID]
     var axis: BrowserSplitAxis
     var color: BrowserSplitColor = .standard
+    var ratios: [String: CGFloat] = [:]
+
+    func ratioKey(_ divider: Divider) -> String { "\(axis.rawValue).\(divider.rawValue)" }
+    func ratio(_ divider: Divider) -> CGFloat { ratios[ratioKey(divider)] ?? 0.5 }
 }
 
 @MainActor
@@ -140,6 +146,14 @@ final class TabManager: ObservableObject {
     func setSplitGroupColor(_ color: BrowserSplitColor, for id: UUID) {
         guard let index = splitGroups.firstIndex(where: { $0.id == id }), splitGroups[index].color != color else { return }
         splitGroups[index].color = color
+        scheduleSave()
+    }
+
+    func setSplitRatio(_ value: CGFloat, divider: BrowserSplitGroup.Divider, for group: BrowserSplitGroup) {
+        guard value > 0, value < 1,
+              let index = splitGroups.firstIndex(where: { $0.id == group.id }) else { return }
+        splitGroups[index].ratios[group.ratioKey(divider)] = value
+        scheduleSave()
     }
 
     func removeFromSplit(_ tab: WinFileTab) {
@@ -160,9 +174,9 @@ final class TabManager: ObservableObject {
         let arranged = tabBlocks(in: tabs).flatMap { $0 }
         if arranged.map(\.id) != tabs.map(\.id) {
             tabs = arranged
-            scheduleSave()
         }
         updateVisibleSplitTabs()
+        scheduleSave()
     }
 
     private func tabBlocks(in ordered: [WinFileTab]) -> [[WinFileTab]] {
@@ -229,7 +243,9 @@ final class TabManager: ObservableObject {
                 return tab
             }
             activeID = tabs[min(max(0, saved.activeIndex), tabs.count - 1)].id
+            splitGroups = saved.restoredGroups(for: tabs)
             tabs = tabs.filter(\.isPinned) + tabs.filter { !$0.isPinned }
+            updateVisibleSplitTabs()
         }
         forwardActiveModelChanges()
         Self.liveManagers.add(self)
@@ -304,9 +320,9 @@ final class TabManager: ObservableObject {
                 .filter { $0.persistsSession && $0.includedInSession }
             guard managers.contains(where: { $0 === self }), !managers.isEmpty else { return }
             let allTabs = managers.flatMap(\.tabs)
-            sessionStore.save(tabs: allTabs, activeID: activeID)
+            sessionStore.save(tabs: allTabs, activeID: activeID, splitGroups: managers.flatMap(\.splitGroups))
         } else {
-            sessionStore.save(tabs: tabs, activeID: activeID)
+            sessionStore.save(tabs: tabs, activeID: activeID, splitGroups: splitGroups)
         }
     }
 

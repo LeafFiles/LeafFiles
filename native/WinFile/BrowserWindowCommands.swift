@@ -65,7 +65,7 @@ final class BrowserWindowCommands: ObservableObject {
     func register(_ manager: TabManager, for window: NSWindow) {
         guard managers.object(forKey: window) !== manager else { return }
         managers.setObject(manager, forKey: window)
-        ExternalFileRequests.shared.register(manager, window: window)
+        ExternalFileRequests.shared.drain()
         if let action = onNextBrowser {
             onNextBrowser = nil
             DispatchQueue.main.async { self.raise(window); action(window, manager) }
@@ -83,7 +83,7 @@ final class BrowserWindowCommands: ObservableObject {
     }
 
     func presentBrowser(_ action: @escaping (NSWindow, TabManager) -> Void) {
-        if let (window, manager) = browserWindowForShelf() {
+        if let (window, manager) = preferredBrowser() {
             raise(window)
             action(window, manager)
         } else if let openNewWindow, onNextBrowser == nil {
@@ -103,7 +103,7 @@ final class BrowserWindowCommands: ObservableObject {
 
     func openFileShelfSettings() {
         UserDefaults.standard.set(Self.fileShelfPane, forKey: Self.settingsPaneKey)
-        if let (window, manager) = browserWindowForShelf() {
+        if let (window, manager) = preferredBrowser() {
             manager.isShowingSettings = true
             raise(window)
         } else {
@@ -112,7 +112,7 @@ final class BrowserWindowCommands: ObservableObject {
     }
 
     func openFileShelf() {
-        if let (window, manager) = browserWindowForShelf() {
+        if let (window, manager) = preferredBrowser() {
             manager.isShowingSettings = false
             manager.activeModel.selectSidebarDestination(.fileShelf)
             raise(window)
@@ -122,8 +122,8 @@ final class BrowserWindowCommands: ObservableObject {
         }
     }
 
-    private func browserWindowForShelf() -> (NSWindow, TabManager)? {
-        let windows = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
+    func preferredBrowser() -> (NSWindow, TabManager)? {
+        let windows = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows + NSApp.windows
         for window in windows {
             if let manager = manager(for: window) { return (window, manager) }
         }

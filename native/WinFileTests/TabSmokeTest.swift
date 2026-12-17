@@ -1339,6 +1339,30 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
         check("关闭页签释放多余视图缓存", container(in: root)?.retainedHostCount == 1)
         check("被淘汰页签重新打开后内容仍正确", manager.activeModel.currentDirectory == warmA && container(in: root).flatMap { table(in: $0) }?.numberOfRows == 300)
 
+        let browsers = NSApp.windows.filter { BrowserWindowCommands.shared.manager(for: $0) != nil }
+        let oldTabs = manager.tabs.map(\.id)
+        let targetFile = dirA.appendingPathComponent("甲文件.txt")
+        let reveal = NSAppleEventDescriptor(eventClass: AEEventClass(kAEMiscStandards),
+                                            eventID: AEEventID(kAEMakeObjectsVisible),
+                                            targetDescriptor: NSAppleEventDescriptor(processIdentifier: getpid()),
+                                            returnID: AEReturnID(kAutoGenerateReturnID),
+                                            transactionID: AETransactionID(kAnyTransactionID))
+        reveal.setParam(NSAppleEventDescriptor(fileURL: targetFile), forKeyword: AEKeyword(keyDirectObject))
+        do {
+            _ = try reveal.sendEvent(options: .noReply, timeout: 2)
+            for _ in 0..<40 where manager.activeModel.selectedIDs != [FileItem.canonicalID(for: targetFile)] {
+                await pump(0.05)
+            }
+            check("系统定位在原窗口新增一个标签页并选中文件",
+                  manager.tabs.dropLast().map(\.id) == oldTabs &&
+                  manager.activeModel.selectedIDs == [FileItem.canonicalID(for: targetFile)] &&
+                  NSApp.windows.filter { BrowserWindowCommands.shared.manager(for: $0) != nil }.count == browsers.count)
+        } catch {
+            check("发送系统定位事件", false, error.localizedDescription)
+        }
+        manager.closeOthers(keeping: warmTabA)
+        await pump(0.3)
+
         // Exercise the actual windowed grid, including category expansion and
         // long jumps. Geometry-only tests cannot catch stale SwiftUI tile windows.
         let archives = base.appendingPathComponent("压缩包滚动回归")

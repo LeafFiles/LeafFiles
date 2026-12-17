@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var chooseFavorites = false
     @State private var finderSettings: Set<FinderIntegration.Setting> = []
     @State private var changingFinderSetting: FinderIntegration.Setting?
+    @State private var folderChangeDeclined = false
     @State private var finderIntegrationError: (setting: FinderIntegration.Setting, detail: String)?
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var iconPreferences = AppIconPreferences.shared
@@ -266,9 +267,13 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.finder.integration")
                 finderToggle(.folders)
                     .accessibilityIdentifier("settings.finder.folders")
-                Text(L("settings.finder.independentHint", "更改定位设置后，请重新打开来源应用。默认打开文件夹由 macOS 单独管理，可能需要系统确认。"))
+                Text(L("settings.finder.independentHint", "「在访达中显示」会在 LeafFiles 新标签页中定位文件。更改后请重启来源应用。默认打开文件夹仅影响直接打开目录的请求，需要 macOS 允许。"))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if folderChangeDeclined {
+                    Text(L("settings.finder.folders.refused", "macOS 未更改默认应用。若只想定位文件，开启上方的「在访达中显示」即可。"))
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
             }
             associationsSection
         }
@@ -299,6 +304,7 @@ struct SettingsView: View {
     private func changeFinderIntegration(_ enabled: Bool, for setting: FinderIntegration.Setting) {
         guard changingFinderSetting == nil else { return }
         changingFinderSetting = setting
+        if setting == .folders { folderChangeDeclined = false }
         Task { @MainActor in
             defer {
                 refreshFinderSettings()
@@ -308,10 +314,12 @@ struct SettingsView: View {
                 try await FinderIntegration.setEnabled(enabled, for: setting)
             } catch {
                 let failure = error as NSError
-                let detail = setting == .folders
-                    ? L("settings.finder.folders.refused", "macOS 未应用文件夹关联。你仍可单独更改「在访达中显示」的设置。")
-                    : failure.localizedDescription
-                finderIntegrationError = (setting, "\(detail)\n\(failure.domain) (\(failure.code))")
+                if setting == .folders, failure.domain == NSCocoaErrorDomain,
+                   [NSFileReadUnknownError, NSFileWriteUnknownError, NSUserCancelledError].contains(failure.code) {
+                    folderChangeDeclined = true
+                } else {
+                    finderIntegrationError = (setting, "\(failure.localizedDescription)\n\(failure.domain) (\(failure.code))")
+                }
             }
         }
     }

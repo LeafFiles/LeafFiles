@@ -29,7 +29,8 @@ struct WinFileApp: App {
     var body: some Scene {
         WindowGroup(for: UUID.self) { $windowID in
             MainView(engine: engine, existingManager: BrowserWindowCommands.shared.detachedManager(for: windowID))
-                .handlesExternalEvents(preferring: [], allowing: ["leaffiles://reveal"])
+                // File URLs and reveal links both belong in an existing browser.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .onOpenURL { ExternalFileRequests.shared.receiveOpenEvents([$0]) }
                 .environment(\.locale, localization.locale)
                 .frame(minWidth: 860, minHeight: 520)
@@ -119,6 +120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         ExternalFileRequests.shared.receiveOpenEvents(urls)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // A reveal can also send a reopen event. Don't create another WindowGroup.
+        guard let (window, _) = BrowserWindowCommands.shared.preferredBrowser() else { return true }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
