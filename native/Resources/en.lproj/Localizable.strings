@@ -783,6 +783,7 @@
 "wechat.caches" = "Caches / Thumbnails";
 
 "action.quickLook" = "Quick Look";
+"action.share" = "Share Selected Items";
 
 "operation.undoNamed" = "Undo %@";
 

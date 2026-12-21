@@ -23,6 +23,7 @@ struct MainView: View {
     @State private var suggestions: [PathSuggestion] = []
     @State private var suggestionTask: Task<Void, Never>?
     @State private var editingPath = false
+    @State private var compactToolbar = false
     @Environment(\.openWindow) private var openWindow
     @State private var tabFrames: [UUID: CGRect] = [:]
     @State private var draggingTabID: UUID?
@@ -108,6 +109,9 @@ struct MainView: View {
                                         expand: { showInspector = true })
                 }
             }
+            // The title bar spans the whole window, independent of the sidebar and inspector.
+            .onAppear { compactToolbar = geometry.size.width < 1000 }
+            .onChange(of: geometry.size.width < 1000) { compactToolbar = $0 }
         }
     }
 
@@ -681,42 +685,7 @@ struct MainView: View {
                 }
                 if model.showsFileList {
                     Menu {
-                        ForEach(SortField.allCases, id: \.self) { field in
-                            Button { model.sortByUser(field: field) } label: {
-                                if model.sortField == field { Label(field.localizedTitle, systemImage: "checkmark") }
-                                else { Text(field.localizedTitle) }
-                            }
-                        }
-                        Divider()
-                        Toggle(L("sort.foldersFirst", "文件夹优先"), isOn: Binding(
-                            get: { model.foldersFirst }, set: { model.sortByUser(foldersFirst: $0) }))
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.arrow.down")
-                            if !compact { Text(model.sortField.localizedTitle).lineLimit(1) }
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                        }.frame(height: 24)
-                    }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .leafButtonHelp(L("menu.sortBy", "排序方式"),
-                                        detail: L("toolbar.sortField.detail", "当前按%@排序。点按可更改排序方式。", model.sortField.localizedTitle))
-                        .accessibilityValue(model.sortField.localizedTitle)
-                        .accessibilityIdentifier("sort.field")
-                    Button { model.sortByUser(ascending: !model.sortAscendingFlag) } label: {
-                        SortDirectionIcon(ascending: model.sortAscendingFlag)
-                    }
-                    .buttonStyle(LeafToolbarButtonStyle())
-                    .leafButtonHelp(L("toolbar.sortDirection", "排序方向"),
-                                    detail: model.sortAscendingFlag ? L("sort.switchDescending", "当前升序，点击切换为降序")
-                                                                    : L("sort.switchAscending", "当前降序，点击切换为升序"))
-                    .accessibilityValue(model.sortAscendingFlag ? L("menu.ascending", "升序") : L("menu.descending", "降序"))
-                    .accessibilityIdentifier("sort.direction")
-                    Menu {
-                        Picker(L("menu.layout", "视图方式"), selection: Binding(get: { model.layout }, set: { model.setLayout($0) })) {
-                            ForEach(model.availableLayouts, id: \.self) { layout in
-                                Label(layout.title, systemImage: layout.symbol).tag(layout)
-                            }
-                        }
+                        layoutPicker
                         if model.layout == .icons || model.layout == .cards {
                             Picker(L("review.view.density", "预览大小"),
                                    selection: Binding(get: { model.gridDensity }, set: { model.setGridDensity($0) })) {
@@ -906,6 +875,84 @@ struct MainView: View {
 
     // MARK: - 工具栏
 
+    private var layoutPicker: some View {
+        Picker(L("menu.layout", "视图方式"), selection: Binding(get: { model.layout }, set: { model.setLayout($0) })) {
+            ForEach(model.availableLayouts, id: \.self) { layout in
+                Label(layout.title, systemImage: layout.symbol).tag(layout)
+                    .leafHelp(layout.title)
+            }
+        }
+    }
+
+    @ViewBuilder private var sortControls: some View {
+        Menu {
+            ForEach(SortField.allCases, id: \.self) { field in
+                Button { model.sortByUser(field: field) } label: {
+                    if model.sortField == field { Label(field.localizedTitle, systemImage: "checkmark") }
+                    else { Text(field.localizedTitle) }
+                }
+            }
+            Divider()
+            Toggle(L("sort.foldersFirst", "文件夹优先"), isOn: Binding(
+                get: { model.foldersFirst }, set: { model.sortByUser(foldersFirst: $0) }))
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                if !compactToolbar { Text(model.sortField.localizedTitle).lineLimit(1) }
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }.frame(height: 24)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .leafButtonHelp(L("menu.sortBy", "排序方式"),
+                        detail: L("toolbar.sortField.detail", "当前按%@排序。点按可更改排序方式。", model.sortField.localizedTitle))
+        .accessibilityValue(model.sortField.localizedTitle)
+        .accessibilityIdentifier("sort.field")
+        Button { model.sortByUser(ascending: !model.sortAscendingFlag) } label: {
+            SortDirectionIcon(ascending: model.sortAscendingFlag)
+        }
+        .leafButtonHelp(L("toolbar.sortDirection", "排序方向"),
+                        detail: model.sortAscendingFlag ? L("sort.switchDescending", "当前升序，点击切换为降序")
+                                                        : L("sort.switchAscending", "当前降序，点击切换为升序"))
+        .accessibilityValue(model.sortAscendingFlag ? L("menu.ascending", "升序") : L("menu.descending", "降序"))
+        .accessibilityIdentifier("sort.direction")
+    }
+
+    private var fileToolbar: some View {
+        HStack(spacing: compactToolbar ? 4 : 8) {
+            Button { dialog = .newFolder } label: {
+                Label(L("action.newFolder", "新建文件夹"), systemImage: "folder.badge.plus")
+            }
+            .disabled(!model.supportsDirectoryCreation || !model.canMutateFiles)
+            .leafHelp(L("action.newFolder", "新建文件夹"))
+            .accessibilityIdentifier("toolbar.newFolder")
+            Button { model.previewSelection() } label: {
+                Label(L("action.quickLook", "快速预览"), systemImage: "eye")
+            }
+            .disabled(model.isAndroidPath
+                      ? !model.selectedAndroidEntries.contains { !$0.isDirectory }
+                      : model.selectedIDs.isEmpty)
+            .leafHelp(L("action.quickLook", "快速预览"))
+            .accessibilityIdentifier("toolbar.quickLook")
+            let shareURLs = model.shareableSelection
+            ShareLink(items: shareURLs) {
+                Label(L("action.share", "分享所选项目"), systemImage: "square.and.arrow.up")
+            }
+            .disabled(shareURLs.isEmpty)
+            .leafHelp(L("action.share", "分享所选项目"))
+            .accessibilityIdentifier("toolbar.share")
+            Divider().frame(height: 16)
+            layoutPicker
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityIdentifier("toolbar.layout")
+            Divider().frame(height: 16)
+            sortControls
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(LeafToolbarButtonStyle())
+        .fixedSize()
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
@@ -920,10 +967,15 @@ struct MainView: View {
                 .accessibilityIdentifier("sidebar.toggle")
                 Button { openFolderPanel() } label: {
                     Label(L("action.openFolderInNewTab", "打开文件夹"),
-                          systemImage: "folder.badge.plus")
+                          systemImage: "folder")
                 }
                 .leafButtonHelp(L("action.openFolderInNewTab", "打开文件夹"),
                                 detail: L("action.openFolder.help", "选择文件夹并在新标签页中打开") + (model.selectedCount == 0 ? " (⌘O)" : ""))
+            }
+        }
+        if !tabManager.isShowingSettings && model.showsFileList {
+            ToolbarItem(placement: .principal) {
+                fileToolbar
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {

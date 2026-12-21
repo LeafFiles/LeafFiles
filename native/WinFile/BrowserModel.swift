@@ -524,6 +524,12 @@ final class BrowserModel: ObservableObject {
         return displayedItems.filter { fileSelectedIDs.contains($0.id) }
     }
 
+    var shareableSelection: [URL] {
+        guard showsFileList, !isAndroidPath else { return [] }
+        let urls = selectedItems.map(\.url)
+        return urls.allSatisfy(\.isFileURL) ? urls : []
+    }
+
     /// Use the cleanup page's selection snapshot without reading live file metadata.
     var selectedCount: Int {
         if let store = activeStorageCleanup { return store.selectedCount }

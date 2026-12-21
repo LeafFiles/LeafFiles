@@ -801,6 +801,7 @@
 "wechat.caches" = "缓存 / 缩略图";
 
 "action.quickLook" = "快速预览";
+"action.share" = "分享所选项目";
 
 "operation.undoNamed" = "撤销%@";
 

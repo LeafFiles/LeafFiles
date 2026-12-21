@@ -55,7 +55,17 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.4
+## What’s new in v3.0.5
+
+Create a folder, preview files, share, switch views and sort directly from the toolbar. Select one or more local items and click **Share** next to Quick Look to open the macOS share menu. In split view, only the active pane’s selection is included.
+
+![File toolbar with two items selected](docs/screenshots/toolbar-305.png)
+
+Thanks to [@gongPing123456 for the toolbar screenshot and suggestion](https://github.com/LeafFiles/LeafFiles/issues/16) and [@YGAS for suggesting split view restoration](https://github.com/LeafFiles/LeafFiles/issues/15), available since 3.0.4.
+
+[Full v3.0.5 release notes](docs/releases/v3.0.5.md#english)
+
+### v3.0.4
 
 Leave the startup folder blank to restore split groups, colors and divider positions when you reopen LeafFiles. When LeafFiles handles **Show in Finder**, the folder button in your browser’s downloads selects the archive in its parent folder. Double-click it or press Space to preview it.
 
@@ -219,6 +229,7 @@ See the [v2.2.0 release notes](docs/releases/v2.2.0.md), [release QA record](doc
 
 ### Folder views, document browsing, and handoff
 
+- Use the toolbar to create a folder, preview a selection, switch views, or change the sort order. Select one or more local items and click **Share** next to Quick Look to open the macOS share menu. In split view, only the active pane’s selection is shared. In narrow windows, click the up/down arrows to see the current sort field.
 - Icon and card views offer compact, standard, and large previews. Choose a density in the layout menu and save it with the folder’s display settings. File Search shows matches as they arrive and keeps existing results available while a larger scan runs.
 - In a local folder, open the layout menu and choose **Remember Display for This Folder** to restore its layout and sort order across tabs. In Cards view, you can also enable photo covers for the subfolders in this folder.
 - Choose **Browse Documents…** in the same menu to expand folders and preview documents side by side. The arrow keys change the selection and the full path stays visible.

@@ -980,6 +980,7 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
         let evalsBeforeNav = MainView.outerBodyEvaluations
         bridge.navigate?(.home)
         await pump(1.6)
+        let homeToolbarCount = window.toolbar?.visibleItems?.count ?? 0
 
         bridge.navigate?(.folder(dirA2))
         await pump(1.8)
@@ -1014,6 +1015,22 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
               titleA != titleB, "\"\(titleA)\" vs \"\(titleB)\"")
         check("标题反映的是甲目录", titleA.contains("地址栏甲"), titleA)
         check("标题反映的是乙目录", titleB.contains("地址栏乙"), titleB)
+
+        // A standalone NSHostingView fallback has no WindowGroup toolbar.
+        if let toolbar = window.toolbar, toolbar.isVisible {
+            let originalFrame = window.frame
+            let originalSort = manager.activeModel.sortField
+            manager.activeModel.sortField = .modified
+            window.setFrame(NSRect(origin: originalFrame.origin, size: NSSize(width: 1180, height: originalFrame.height)), display: true)
+            await pump(0.5)
+            let wideCount = toolbar.visibleItems?.count ?? 0
+            check("从主页进入目录时显示文件工具栏", wideCount > homeToolbarCount)
+            window.setFrame(NSRect(origin: originalFrame.origin, size: NSSize(width: 860, height: originalFrame.height)), display: true)
+            await pump(0.5)
+            check("窄窗口长目录名下工具栏操作仍可见", toolbar.visibleItems?.count == wideCount)
+            window.setFrame(originalFrame, display: true)
+            manager.activeModel.sortField = originalSort
+        }
 
         manager.activeModel.selectFolder(dirA2)
         await pump(1.5)
@@ -1332,9 +1349,18 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
         check("菜单命令绑定当前窗口的活动页签", BrowserWindowCommands.shared.manager(for: window)?.activeModel === warmTabA.model)
         let ordered = switchTimes.sorted()
         lines.append(String(format: "暖切换耗时：中位 %.1f ms，最大 %.1f ms（含主线程调度和布局）", ordered[ordered.count / 2], ordered.last ?? 0))
-        _ = manager.newTab(startDirectory: dirA); await pump(0.3)
-        _ = manager.newTab(startDirectory: dirB); await pump(0.3)
+        let shareA = manager.newTab(startDirectory: dirA); await pump(0.3)
+        let shareB = manager.newTab(startDirectory: dirB); await pump(0.3)
         check("页签视图缓存最多保留三个", (container(in: root)?.retainedHostCount ?? Int.max) <= 3)
+        check("未选择文件时分享列表为空", manager.activeModel.shareableSelection.isEmpty)
+        manager.setSplitTabs([shareA.id, shareB.id])
+        await pump(0.3)
+        shareB.model.selectedIDs = Set(shareB.model.displayedItems.map(\.id))
+        check("多选分享包含当前栏两个文件", Set(manager.activeModel.shareableSelection.map(\.lastPathComponent)) == ["乙文件.txt", "乙文件2.txt"])
+        manager.select(shareA)
+        shareA.model.selectedIDs = Set(shareA.model.displayedItems.map(\.id))
+        check("切换分屏后只分享活动栏的文件", manager.activeModel.shareableSelection.map(\.lastPathComponent) == ["甲文件.txt"])
+        manager.setSplitTabs([])
         manager.closeOthers(keeping: warmTabA); await pump(0.3)
         check("关闭页签释放多余视图缓存", container(in: root)?.retainedHostCount == 1)
         check("被淘汰页签重新打开后内容仍正确", manager.activeModel.currentDirectory == warmA && container(in: root).flatMap { table(in: $0) }?.numberOfRows == 300)
