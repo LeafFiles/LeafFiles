@@ -542,6 +542,13 @@ h2 {
   font-size: 11px;
   letter-spacing: 1px;
 }
+.maintenance-note .toolbar-preview {
+  margin: 16px 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.toolbar-preview img { display: block; width: 100%; height: auto; }
 .maintenance-note .maintenance-progress {
   margin-top: 12px;
   color: var(--muted);
