@@ -74,14 +74,15 @@
     <div class="intro-strip wrap"><span>少一点来回折腾，<br>多一点得心应手。</span><p><svg class="icon"><use href="#tabs"/></svg> 多页签，自由切换</p><p><svg class="icon"><use href="#folder"/></svg> 文件分类，一眼找到</p><p><svg class="icon"><use href="#globe"/></svg> 中文 / English</p></div>
 
     <section class="release-section section-space wrap" id="whats-new" aria-labelledby="release-title">
-      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">预览、分享、排序，都在手边。</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
+      <div class="section-heading"><div><p class="eyebrow"><span></span> WHAT’S NEW · v{{VERSION}}</p><h2 id="release-title">用颜色标记文件，按标签找回来。</h2></div><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/blob/main/docs/releases/v{{VERSION}}.md">完整更新记录 <svg class="icon"><use href="#arrow"/></svg></a></div>
       <p class="release-status">正式版 v{{VERSION}} · Apple 芯片与 Intel 通用安装包</p>
       <aside class="maintenance-note" aria-labelledby="maintenance-title">
-        <p class="maintenance-label">2026.12.21 · 正式发布</p>
-        <h3 id="maintenance-title">选好文件，点一下就能分享</h3>
-        <p>选中一个或多个本机项目，点快速预览旁的分享按钮，打开 macOS 分享菜单。分屏时只分享当前栏的所选项目。</p>
-        <p>在顶部工具栏新建文件夹、切换视图或更改排序，地址栏留出更多空间显示路径。窗口较窄时，点上下箭头即可选择排序方式。</p>
-        <button class="screenshot-button toolbar-preview" data-image="./assets/toolbar-305.png" data-caption="选中两项后的文件工具栏" aria-label="放大查看文件工具栏"><img src="./assets/toolbar-305.png" width="2240" height="280" alt="选中两项后的文件工具栏" loading="lazy"></button>
+        <p class="maintenance-label">2026.12.24 · 正式发布</p>
+        <h3 id="maintenance-title">从右键菜单添加访达标签</h3>
+        <p>右键本机文件或文件夹，选择「标签」，就能添加七种颜色或自定义标签。向下滚动左侧栏，点选颜色筛选。拖动「标签」标题旁的三横线，可以把分组移到顶部。</p>
+        <button class="screenshot-button toolbar-preview" data-image="./assets/tags-306.png" data-caption="侧栏七色标签和文件名旁的色点" aria-label="放大查看访达标签"><img src="./assets/tags-306.png" width="2048" height="870" alt="侧栏七色标签和文件名旁的色点" loading="lazy"></button>
+        <p>再次进入分类时，先显示缓存结果，再从后台更新。多次使用「在访达中显示」后列表偶尔无法单击或双击的问题也已修复。</p>
+        <p>用 ⌘⇧O 前往文稿，⌘⌥L 前往下载，⌘⇧D 前往桌面，⌘⇧U 前往实用工具。在「设置 → 通用」中可分别调整详细信息列表的字号和图标大小。</p>
         <p class="maintenance-progress">已安装 LeafFiles？打开屏幕顶部的 LeafFiles 菜单，选择「检查更新…」。首次安装可使用本页的终端命令。</p>
         <div class="maintenance-links"><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/releases/tag/v{{VERSION}}">查看 v{{VERSION}} 更新 <span aria-hidden="true">↗</span></a><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues">反馈问题 <span aria-hidden="true">↗</span></a></div>
       </aside>
@@ -102,7 +103,7 @@
           <button class="screenshot-button release-preview" data-image="./assets/cards-300.png" data-caption="深色卡片视图中的行星图像与所选文件的详细信息" aria-label="放大查看深色卡片视图"><img src="./assets/cards-300.png" alt="深色卡片视图中的行星图像与所选文件的详细信息" loading="lazy"></button>
         </article>
       </div>
-      <p class="release-credit">感谢近期反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/16">@gongPing123456</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/15">@YGAS</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/11">@tpxxn</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/10">@proxy-kyo</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">@Jhony-2026-1027</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">@yakerw</a></p>
+      <p class="release-credit">感谢近期反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/19">@zoceany</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/18">@gongPing123456</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/15">@YGAS</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/11">@tpxxn</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/10">@proxy-kyo</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">@Jhony-2026-1027</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">@yakerw</a></p>
     </section>
 
     <section class="features section-space wrap" id="features" aria-labelledby="features-title">
@@ -145,9 +146,16 @@
     <section class="community section-space wrap" id="thanks" aria-labelledby="thanks-title">
       <div class="section-heading"><div><p class="eyebrow"><span></span> COMMUNITY / 致谢</p><h2 id="thanks-title">一起让文件管理，<br>更顺手一点。</h2></div><p class="section-aside">提出问题、提供线索、确认修复，<br>每一种参与都在帮助 LeafFiles 改进。</p></div>
       <div class="community-grid">
+        <article class="contributor-card" aria-labelledby="contributor-zoceany">
+          <h3 id="contributor-zoceany"><a href="https://github.com/zoceany">@zoceany</a></h3>
+          <p>感谢整理常用的访达快捷键，并建议分开调整列表字号和图标大小。</p>
+          <a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/19">#19 · 快捷键与列表大小 <span aria-hidden="true">↗</span></a>
+        </article>
         <article class="contributor-card" aria-labelledby="contributor-gongPing123456">
           <h3 id="contributor-gongPing123456"><a href="https://github.com/gongPing123456">@gongPing123456</a></h3>
-          <p>感谢提供顶部留白的截图，帮助我们把预览、分享和视图切换放到更顺手的位置。</p>
+          <p>感谢建议让分类先显示缓存结果，再从后台更新，也感谢提供访达标签和工具栏的参考截图。</p>
+          <a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/17">#17 · 分类缓存 <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/18">#18 · 访达标签 <span aria-hidden="true">↗</span></a>
           <a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/16">#16 · 工具栏布局建议 <span aria-hidden="true">↗</span></a>
         </article>
         <article class="contributor-card" aria-labelledby="contributor-YGAS">
