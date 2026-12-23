@@ -31,6 +31,7 @@ struct PathBarHost: View {
 
     /// 当前地址栏应表达的位置（路径或页面名）：用作视图身份，路径变化即强制重建
     var addressIdentity: String {
+        if let color = model.tagFilter { return "page:tag:\(color.rawValue)" }
         if model.isFileShelfView { return "page:fileShelf" }
         if model.isCleanupView { return "page:storageCleanup" }
         if model.isHomeView { return "page:home" }

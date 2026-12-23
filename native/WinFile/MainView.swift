@@ -1175,6 +1175,7 @@ struct EmptyStateView: View {
     }
 
     private var title: String {
+        if model.tagFilter != nil { return L("tags.empty", "没有找到带此标签的项目") }
         if model.isSearching { return WLocalizedString("empty.noSearchResult", comment: "没有匹配的项目") }
         if model.isCategoryView {
             return model.isLoadingCategory
@@ -1185,6 +1186,7 @@ struct EmptyStateView: View {
     }
 
     private var hint: String {
+        if model.tagFilter != nil { return L("tags.hint", "显示聚焦已索引的项目和本次添加标签的项目。") }
         if model.isCategoryView {
             return String(format: WLocalizedString("empty.category.hint", comment: "分类为空说明"),
                           model.categoryFilter?.localizedName ?? "")

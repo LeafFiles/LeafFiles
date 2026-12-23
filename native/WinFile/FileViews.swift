@@ -114,6 +114,8 @@ struct FileIconView: View {
 // MARK: - 详细信息表格
 
 struct FileTableView: View {
+    @AppStorage("FileListFontSize") private var fontSize = 13
+    @AppStorage("FileListIconSize") private var iconSize = 18
     @ObservedObject private var localization = Localization.shared
     @ObservedObject var engine: FSEngine
     @ObservedObject var model: BrowserModel
@@ -172,10 +174,13 @@ struct FileTableView: View {
         return Table(of: FileItem.self, selection: selection, sortOrder: sortOrder) {
             TableColumn(WLocalizedString("column.name", comment: "名称"), value: \FileItem.name, comparator: .localizedStandard) { item in
                 HStack(spacing: 6) {
-                    FileIconView(item: item, size: 18, isCut: cutIDs.contains(item.id), showsApplicationIconInRow: true)
+                    FileIconView(item: item, size: CGFloat(iconSize), isCut: cutIDs.contains(item.id), showsApplicationIconInRow: true)
                     Text(item.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    if item.url.isFileURL {
+                        FinderTagDots(item: item).id(engine.tagRevision)
+                    }
                     if item.isSymlink {
                         Image(systemName: "arrowshape.turn.up.right")
                             .font(.caption2)
@@ -223,6 +228,8 @@ struct FileTableView: View {
             }
         }
         .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .font(.system(size: CGFloat(fontSize)))
+        .environment(\.defaultMinListRowHeight, CGFloat(max(fontSize + 9, iconSize + 4)))
         .contextMenu(forSelectionType: String.self) { ids in
             contextMenu(for: ids)
         } primaryAction: { ids in
@@ -238,28 +245,29 @@ struct FileTableView: View {
                 model.selectedIDs = Set(rows.compactMap { row in
                     model.displayedItems.indices.contains(row) ? model.displayedItems[row].id : nil
                 })
-            }) { table in
+            }, openRow: openRow) { table in
                 TableColumnPreferences.install(on: table, kind: "files")
                 table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
                 table.setDraggingSourceOperationMask(.copy, forLocal: false)
-                TableDiagnostics.installDoubleClick(on: table) { row in
-                    guard row >= 0, row < model.displayedItems.count else { return }
-                    let item = model.displayedItems[row]
-                    model.selectedIDs = [item.id]
-                    // 安卓条目需要用 MTP 打开（本地 FileManager 不适用）
-                    if AndroidURL.isAndroid(item.url) {
-                        if let entry = model.androidEntries.first(where: { $0.path == item.url.path }) {
-                            model.activateAndroid(entry)
-                        }
-                    } else {
-                        model.activate(item)
-                    }
-                }
+                TableDiagnostics.installDoubleClick(on: table, handler: openRow)
             }
             .frame(width: 0, height: 0)
         )
         .onDrop(of: [.fileURL], delegate: FileListDropDelegate(model: model, directory: model.currentDirectory, hover: $dropHover))
         .overlay { if let feedback = dropHover.visible { FileDropTargetOverlay(feedback: feedback) } }
+    }
+
+    private func openRow(_ row: Int) {
+        guard model.displayedItems.indices.contains(row) else { return }
+        let item = model.displayedItems[row]
+        model.selectedIDs = [item.id]
+        if AndroidURL.isAndroid(item.url) {
+            if let entry = model.androidEntries.first(where: { $0.path == item.url.path }) {
+                model.activateAndroid(entry)
+            }
+        } else {
+            model.activate(item)
+        }
     }
 
     @ViewBuilder
@@ -839,6 +847,7 @@ struct FileItemContextMenu: View {
         let selectedCount = targets.count
         Button(WLocalizedString("action.open", comment: "打开")) { withContextSelection(targets, model.openSelection) }
         if !sidebarTargets.isEmpty, sidebarTargets.allSatisfy({ $0.url.isFileURL }) {
+            FinderTagMenu(urls: targets.map(\.url), model: model)
             Button(L("shelf.add", "加入文件中转区")) { FileShelfPanel.shared.collectFiles(sidebarTargets.map(\.url)) }
         }
         if !sidebarFolders.isEmpty {

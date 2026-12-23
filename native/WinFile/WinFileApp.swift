@@ -354,6 +354,11 @@ struct WinFileCommands: Commands {
     @ObservedObject private var windowCommands = BrowserWindowCommands.shared
     private var isShowingSettings: Bool { windowCommands.manager?.isShowingSettings == true }
     private var model: BrowserModel? { isShowingSettings ? nil : windowCommands.manager?.activeModel }
+    private func goTo(_ directory: FileManager.SearchPathDirectory) {
+        if let url = FileManager.default.urls(for: directory, in: .userDomainMask).first {
+            model?.selectFolder(url)
+        }
+    }
     private var canRestoreTab: Bool { !isShowingSettings && !(windowCommands.manager?.closedTabs.isEmpty ?? true) }
 
     @ObservedObject private var operationHistory = FileOperationHistory.shared
@@ -528,6 +533,14 @@ struct WinFileCommands: Commands {
                 model?.selectFolder(FileManager.default.homeDirectoryForCurrentUser)
             }
             .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button(L("go.desktop", "桌面")) { goTo(.desktopDirectory) }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button(L("go.documents", "文稿")) { goTo(.documentDirectory) }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+            Button(L("go.downloads", "下载")) { goTo(.downloadsDirectory) }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+            Button(L("go.utilities", "实用工具")) { model?.selectFolder(URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true)) }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
             Button(WLocalizedString("menu.applications", comment: "应用程序")) {
                 model?.navigate(to: .applications)
             }

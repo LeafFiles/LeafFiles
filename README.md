@@ -56,7 +56,19 @@ LeafFiles 将这些操作集中在一个原生 macOS 界面中，文件扫描与
 
 LeafFiles 会继续围绕文件浏览、整理和管理打磨体验，后续以界面优化、性能提升和问题修复为主。使用中遇到问题，欢迎反馈。[反馈问题](https://github.com/LeafFiles/LeafFiles/issues)
 
-## 本次更新 · v3.0.5
+## 本次更新 · v3.0.6
+
+右键本机文件或文件夹，选择「标签」添加颜色或自定义名称。向下滚动左侧栏，点击颜色筛选文件。也可以像下图这样，拖动「标签」右侧的三横线，把它移到顶部。
+
+![侧栏七色标签和详细信息列表中的文件色点](docs/screenshots/tags-306.png)
+
+返回分类时可先浏览缓存结果，后台同步更新。新增文稿、下载、桌面和实用工具快捷键，在「设置 → 通用」里可以单独调整列表字号和图标大小。本版还修复了多次使用「在访达中显示」后列表偶尔无法点击的问题。
+
+感谢 @gongPing123456 建议增加[分类缓存](https://github.com/LeafFiles/LeafFiles/issues/17)和[访达标签](https://github.com/LeafFiles/LeafFiles/issues/18)，感谢 @zoceany 提出[快捷键和列表大小建议](https://github.com/LeafFiles/LeafFiles/issues/19)。
+
+[v3.0.6 完整更新说明](docs/releases/v3.0.6.md)
+
+### v3.0.5 更新
 
 文件夹窗口顶部现在可以直接新建文件夹、快速预览、分享、切换视图和排序。选中一个或多个本机项目后，点眼睛旁的分享按钮即可打开 macOS 分享菜单。分屏时只分享当前栏选中的项目。
 

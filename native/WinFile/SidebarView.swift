@@ -96,6 +96,18 @@ struct SidebarView: View {
                 case .workspaces: workspacesSection
                 case .searches: searchesSection
                 case .categories: categoriesSection
+                case .tags:
+                    SidebarGroupSection(.tags, title: L("tags.title", "标签")) {
+                        ForEach(FinderTagColor.allCases, id: \.self) { color in
+                            Label {
+                                Text(color.title)
+                            } icon: {
+                                if color == .all { Image(systemName: "tag") }
+                                else { Circle().fill(color.color).frame(width: 11, height: 11) }
+                            }
+                            .tag(SidebarSelection.finderTag(color))
+                        }
+                    }
                 case .locations: locationsSection
                 case .network: networkSection
                 case .android: AndroidSidebarSection()

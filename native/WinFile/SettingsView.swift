@@ -17,6 +17,8 @@ struct SettingsView: View {
     @AppStorage("ShowHiddenFiles") private var showHidden: Bool = false
     @AppStorage(LeafButtonHelpPreference.key) private var showsHoverHelp = true
     @AppStorage("ViewLayout") private var layoutRaw: String = ViewLayout.details.rawValue
+    @AppStorage("FileListFontSize") private var fontSize = 13
+    @AppStorage("FileListIconSize") private var iconSize = 18
     @AppStorage(BrowserWindowCommands.settingsPaneKey) private var selectedPane = "general"
     @AppStorage(FileReturnAction.preferenceKey) private var fileReturnAction: FileReturnAction = .rename
 
@@ -149,6 +151,12 @@ struct SettingsView: View {
                     Picker(L("settings.layout", "默认视图"), selection: $layoutRaw) {
                         ForEach(ViewLayout.allCases, id: \.self) { layout in Text(layout.title).tag(layout.rawValue) }
                     }.labelsHidden().frame(width: 135)
+                }
+                settingsRow(L("list.font", "详细信息列表字号"), compact: compact) {
+                    Stepper("\(fontSize) pt", value: $fontSize, in: 10...24).monospacedDigit().fixedSize()
+                }
+                settingsRow(L("list.icon", "详细信息列表图标大小"), compact: compact) {
+                    Stepper("\(iconSize) pt", value: $iconSize, in: 14...44, step: 2).monospacedDigit().fixedSize()
                 }
                 settingsRow(L("settings.showHidden", "显示隐藏文件"), compact: compact) {
                     Toggle(L("settings.showHidden", "显示隐藏文件"), isOn: $showHidden).labelsHidden().toggleStyle(.switch)

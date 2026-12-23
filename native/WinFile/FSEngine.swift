@@ -151,6 +151,28 @@ final class CategoryScanPreferences: ObservableObject {
 @MainActor
 final class FSEngine: ObservableObject {
     let categoryScan: CategoryScanPreferences
+    private(set) var recentlyTagged: Set<URL> = []
+    @Published private(set) var tagRevision = 0
+    func noteTagEdits(_ urls: [URL]) {
+        recentlyTagged.formUnion(urls)
+        tagRevision += 1
+    }
+    struct ScanScope: Equatable {
+        let roots: [URL]
+        let limit: Int
+        let depth: Int
+        let entryLimit: Int
+    }
+    // One snapshot per category, shared by tabs. Never persist filenames to disk.
+    private var snapshots: [FileCategory: (ScanScope, FileScanReport)] = [:]
+    func snapshot(for category: FileCategory, scope: ScanScope) -> FileScanReport? {
+        guard let (saved, report) = snapshots[category], saved == scope else { return nil }
+        return report
+    }
+    func remember(_ report: FileScanReport, for category: FileCategory, scope: ScanScope) {
+        guard !report.cancelled else { return }
+        snapshots[category] = report.items.count <= 5000 ? (scope, report) : nil
+    }
 
     // 资源键一次取齐，避免逐项系统调用
     static let resourceKeys: [URLResourceKey] = [
@@ -189,6 +211,9 @@ final class FSEngine: ObservableObject {
          networkSnapshot: @escaping () -> [MountedNetworkLocation]? = MountedNetworkLocation.snapshot) {
         self.categoryScan = categoryScan ?? CategoryScanPreferences()
         self.networkSnapshot = networkSnapshot
+        NotificationCenter.default.publisher(for: .winFileMemoryPressure)
+            .sink { [weak self] _ in self?.snapshots.removeAll() }
+            .store(in: &volumeSubscriptions)
         loadAddedFolders()
         buildPlaces()
         buildVolumes()

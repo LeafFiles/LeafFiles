@@ -55,7 +55,19 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.5
+## What’s new in v3.0.6
+
+Right-click a local file or folder and choose **Tags** to add a color or a custom name. Scroll down the sidebar to filter by color. Drag the handle next to **Tags** to move it to the top, as shown here.
+
+![Seven tag colors in the sidebar and color dots beside file names](docs/screenshots/tags-306.png)
+
+Revisit categories while cached results refresh in the background. New shortcuts open Documents, Downloads, Desktop and Utilities. Adjust Details text and icon sizes separately in Settings → General. This release also fixes missed clicks after repeated Show in Finder requests.
+
+Thanks to @gongPing123456 for suggesting [category caching](https://github.com/LeafFiles/LeafFiles/issues/17) and [Finder tags](https://github.com/LeafFiles/LeafFiles/issues/18), and to @zoceany for the [shortcut and sizing suggestions](https://github.com/LeafFiles/LeafFiles/issues/19).
+
+[Full v3.0.6 release notes](docs/releases/v3.0.6.md#english)
+
+### v3.0.5
 
 Create a folder, preview files, share, switch views and sort directly from the toolbar. Select one or more local items and click **Share** next to Quick Look to open the macOS share menu. In split view, only the active pane’s selection is included.
 

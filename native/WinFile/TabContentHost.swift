@@ -86,9 +86,9 @@ struct TabContentHost: View {
                 AppDataView(engine: engine, model: model)
             } else if case .androidDevice(let serial) = model.selection {
                 AndroidDeviceView(model: model, serial: serial)
-            } else if model.layout == .columns, let directory = model.currentDirectory {
+            } else if model.layout == .columns, !model.isCategoryView, let directory = model.currentDirectory {
                 FileColumnsView(model: model, directory: directory, dialog: $dialog)
-            } else if model.layout == .details {
+            } else if model.layout == .details || model.layout == .columns {
                 FileTableView(engine: engine, model: model, dialog: $dialog)
             } else {
                 FileIconGridView(style: model.layout == .cards ? .cards : .icons, engine: engine, model: model, dialog: $dialog)
@@ -96,7 +96,7 @@ struct TabContentHost: View {
             }
             // 仅文件列表视图才显示空状态；自定义页面（主页/此电脑/应用数据/
             // 安卓设备/应用程序）不使用 displayedItems，否则会误报"此文件夹为空"
-            if model.showsFileList && !model.isBusy && model.layout != .columns {
+            if model.showsFileList && !model.isBusy && (model.layout != .columns || model.isCategoryView || model.tagFilter != nil) {
                 if let error = model.directoryReadError, !model.isSearching, !model.isCategoryView {
                     VStack(spacing: 12) {
                         Image(systemName: "folder.badge.questionmark").font(.system(size: 36)).foregroundStyle(.secondary)

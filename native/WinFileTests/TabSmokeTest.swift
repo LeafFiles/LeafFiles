@@ -523,6 +523,14 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
                 continue
             }
             snapshot(menu)
+            let entries = menu.items.flatMap { $0.submenu?.items ?? [] }
+            for (key, flags) in [("o", NSEvent.ModifierFlags([.command, .shift])),
+                                 ("l", [.command, .option]), ("d", [.command, .shift]), ("u", [.command, .shift])] {
+                if !entries.contains(where: { $0.keyEquivalent.lowercased() == key && $0.keyEquivalentModifierMask == flags }) {
+                    lines.append("FAIL: missing folder shortcut \(key)")
+                    ok = false
+                }
+            }
             let expected = language == .english ? "File" : "文件"
             if !menu.items.contains(where: { $0.title == expected && $0.submenu?.title == expected }) { ok = false }
         }
@@ -765,7 +773,7 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
         TabDiagnostics.shared.clear()
 
         // ---- 合成真实鼠标点击：在页签栏区域内按下/抬起 ----
-        func syntheticClick(at pointInWindow: NSPoint, clickCount: Int = 1) async -> Bool {
+        func syntheticClick(at pointInWindow: NSPoint, clickCount: Int = 1, delay: Double = 0.8) async -> Bool {
             guard let content = window.contentView else { return false }
             let inContent = content.convert(pointInWindow, from: nil)
             let target = content.hitTest(inContent)
@@ -782,7 +790,7 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
             // Queue both events before yielding: AppKit may track mouseDown until mouseUp.
             NSApp.postEvent(down, atStart: false)
             NSApp.postEvent(up, atStart: false)
-            await pump(0.8)
+            await pump(delay)
             return true
         }
 
@@ -792,6 +800,7 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
             let tab = manager.activeTab
             let view: String
             switch tab.model.selection {
+            case .finderTag: view = "标签"
             case .home: view = "主页"
             case .thisPC: view = "此电脑"
             case .applications: view = "应用程序"
@@ -1386,6 +1395,31 @@ func descendants<T: NSView>(_ type: T.Type, under view: NSView?) -> [T] {
         } catch {
             check("发送系统定位事件", false, error.localizedDescription)
         }
+        let child = dirA.appendingPathComponent("连续定位", isDirectory: true)
+        try? fm.createDirectory(at: child, withIntermediateDirectories: true)
+        var clicksOK = true
+        for attempt in 0..<6 {
+            let previous = manager.activeModel
+            _ = try? reveal.sendEvent(options: .noReply, timeout: 2)
+            for _ in 0..<40 where manager.activeModel === previous || manager.activeModel.isBusy {
+                await pump(0.05)
+            }
+            let model = manager.activeModel
+            model.layout = .details
+            if attempt % 2 == 1 { model.reload() }
+            await pump(0.25)
+            root.layoutSubtreeIfNeeded()
+            guard model !== previous, let host = container(in: root), let list = table(in: host),
+                  let row = model.displayedItems.firstIndex(where: { $0.id == FileItem.canonicalID(for: child) }),
+                  list.numberOfRows > row else { clicksOK = false; break }
+            let frame = list.rect(ofRow: row)
+            let point = list.convert(NSPoint(x: frame.minX + 90, y: frame.midY), to: nil)
+            _ = await syntheticClick(at: point, delay: 0.1)
+            if model.selectedIDs != [FileItem.canonicalID(for: child)] { clicksOK = false }
+            _ = await syntheticClick(at: point, clickCount: 2, delay: 0.2)
+            if model.currentDirectory?.standardizedFileURL.path != child.standardizedFileURL.path { clicksOK = false }
+        }
+        check("连续系统定位和交替刷新后，单击选中、双击进入文件夹", clicksOK)
         manager.closeOthers(keeping: warmTabA)
         await pump(0.3)
 

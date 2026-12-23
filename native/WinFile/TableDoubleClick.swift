@@ -10,12 +10,14 @@ import SwiftUI
 /// 把自己所属的 NSTableView 交给回调（用于安装双击处理）
 struct TableDoubleClickInstaller: NSViewRepresentable {
     var marqueeSelection: ((IndexSet) -> Void)? = nil
+    var openRow: ((Int) -> Void)? = nil
     let install: (NSTableView) -> Void
 
     func makeNSView(context: Context) -> NSView {
         let view = InstallerView()
         view.install = install
         view.marqueeSelection = marqueeSelection
+        view.openRow = openRow
         return view
     }
 
@@ -23,6 +25,7 @@ struct TableDoubleClickInstaller: NSViewRepresentable {
         guard let installer = view as? InstallerView else { return }
         installer.install = install
         installer.marqueeSelection = marqueeSelection
+        installer.openRow = openRow
         installer.scheduleAttach()
     }
 
@@ -30,6 +33,7 @@ struct TableDoubleClickInstaller: NSViewRepresentable {
     final class InstallerView: NSView {
         var install: ((NSTableView) -> Void)?
         var marqueeSelection: ((IndexSet) -> Void)?
+        var openRow: ((Int) -> Void)?
         private var marquee: TableMarqueeSelection?
         private weak var installed: NSTableView?
         private var retryCount = 0
@@ -37,7 +41,7 @@ struct TableDoubleClickInstaller: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window == nil { marquee = nil }
+            if window == nil { marquee = nil; installed = nil }
             retryCount = 0
             scheduleAttach()
         }
@@ -70,7 +74,7 @@ struct TableDoubleClickInstaller: NSViewRepresentable {
             collect(window.contentView ?? NSView())
             let anchor = convert(NSPoint.zero, to: nil)
             let candidates = tables.filter { table in
-                guard let region = table.enclosingScrollView, !region.isHidden else { return false }
+                guard let region = table.enclosingScrollView, !region.isHiddenOrHasHiddenAncestor else { return false }
                 return region.convert(region.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(anchor)
             }
             guard let target = candidates.max(by: { $0.bounds.width < $1.bounds.width }) else {
@@ -83,6 +87,7 @@ struct TableDoubleClickInstaller: NSViewRepresentable {
             if let marqueeSelection {
                 if marquee?.table !== target { marquee = TableMarqueeSelection(table: target) }
                 marquee?.onSelection = marqueeSelection
+                marquee?.openRow = openRow
             } else { marquee = nil }
             // SwiftUI can replace a table's target/action after installation.
             // Reattach on the next layout instead of trusting the old table identity.
@@ -116,6 +121,7 @@ final class MarqueeOverlayView: NSView {
 final class TableMarqueeSelection {
     weak var table: NSTableView?
     var onSelection: ((IndexSet) -> Void)?
+    var openRow: ((Int) -> Void)?
     private var monitor: Any?
     private var start: NSPoint?
     private var base = IndexSet()
@@ -149,6 +155,8 @@ final class TableMarqueeSelection {
 
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard let table, let scroll = table.enclosingScrollView, let window = table.window else { return event }
+        // A window switch can interrupt a marquee without sending mouseUp.
+        if start != nil, event.type == .leftMouseDown || event.window !== window { finish() }
         if start != nil {
             if event.type == .leftMouseUp {
                 windowPoint = event.locationInWindow
@@ -161,12 +169,36 @@ final class TableMarqueeSelection {
             update()
             return nil
         }
-        guard event.type == .leftMouseDown, event.window === window, event.clickCount == 1,
+        guard event.type == .leftMouseDown, event.window === window, table.isEnabled,
               let root = window.contentView,
               let hit = root.hitTest(root.convert(event.locationInWindow, from: nil)),
               hit === table || hit.isDescendant(of: table) else { return event }
         let point = table.convert(event.locationInWindow, from: nil)
-        guard table.visibleRect.contains(point), table.row(at: point) == -1 else { return event }
+        guard table.visibleRect.contains(point) else { return event }
+        let row = table.row(at: point)
+        if row >= 0 {
+            guard let openRow, event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+                  (hit === table || !(hit is NSControl)), !(hit is NSTextView) else { return event }
+            // After an external reveal AppKit can hit the correct row but skip
+            // doubleAction. Handle only the second press, exactly once.
+            if event.clickCount == 2 {
+                openRow(row)
+                return nil
+            }
+            if event.clickCount == 1, !table.selectedRowIndexes.contains(row) {
+                // Let native tracking handle drag and selection first. Repair a
+                // missed click only while the same row is still on screen.
+                let original = table.selectedRowIndexes
+                let view = table.rowView(atRow: row, makeIfNecessary: false)
+                DispatchQueue.main.async { [weak self, weak table, weak view] in
+                    guard let self, let table, table.window === window, let view,
+                          table.row(for: view) == row, table.selectedRowIndexes == original else { return }
+                    self.onSelection?(IndexSet(integer: row))
+                }
+            }
+            return event
+        }
+        guard event.clickCount == 1 else { return event }
         start = point
         windowPoint = event.locationInWindow
         base = event.modifierFlags.intersection([.command, .shift]).isEmpty ? [] : table.selectedRowIndexes

@@ -66,6 +66,7 @@ final class WinFileTab: ObservableObject, Identifiable {
         case .weChatCleanup: return "externaldrive.badge.minus"
         case .androidDevice: return "candybarphone"
         case .category(let category): return category.symbol
+        case .finderTag: return "tag"
         case .folder(let url):
             return url.path == "/" ? "internaldrive.fill" : "folder.fill"
         case nil: return "folder"

@@ -51,6 +51,7 @@ struct SavedBrowserTab: Codable {
         switch model.selection {
         case .folder(let url) where url.isFileURL: kind = "folder"; path = url.path
         case .category(let value): kind = "category"; category = value.rawValue
+        case .finderTag(let value): kind = "tag"; category = String(value.rawValue)
         case .thisPC: kind = "thisPC"
         case .applications: kind = "applications"
         case .appData: kind = "appData"
@@ -83,6 +84,7 @@ struct SavedBrowserTab: Codable {
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return .home }
             return .folder(URL(fileURLWithPath: path))
         case "category": return FileCategory(rawValue: category ?? "").map { .category($0) } ?? .home
+        case "tag": return Int(category ?? "").flatMap(FinderTagColor.init(rawValue:)).map { .finderTag($0) } ?? .home
         case "thisPC": return .thisPC
         case "applications": return .applications
         case "appData": return .appData

@@ -3116,9 +3116,35 @@ enum NativeTestSuite {
         func wait(_ model: BrowserModel) {
             let deadline = Date().addingTimeInterval(12)
             repeat { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-            while (model.isBusy || model.archiveProgress != nil) && Date() < deadline
+            while (model.isBusy || model.isLoadingCategory || model.archiveProgress != nil) && Date() < deadline
         }
         wait(a); wait(b)
+        let custom = "客户项目\n3"
+        let red = FinderTagColor.red.standardTag
+        try FinderTags.change(custom, on: small, add: true)
+        try FinderTags.change(red, on: small, add: true)
+        try FinderTags.change(red, on: small, add: true)
+        let stored = try FinderTags.read(small)
+        check("访达颜色标签去重并保留自定义标签", stored == [custom, red] && FinderTags.color(of: red) == .red)
+        let names = try URL(fileURLWithPath: small.path).resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        check("macOS 读取到写入的标签", names.contains("客户项目"))
+        engine.noteTagEdits([small])
+        let tagged = BrowserModel(engine: engine, startDirectory: nil, clipboardStore: clipboard)
+        tagged.navigate(to: .finderTag(.red))
+        wait(tagged)
+        check("红色标签显示刚标记的文件", tagged.displayedItems.contains { $0.id == FileItem.canonicalID(for: small) })
+        try FinderTags.change(red, on: small, add: false)
+        tagged.reload()
+        wait(tagged)
+        check("移除红色标签后刷新不再显示", !tagged.displayedItems.contains { $0.id == FileItem.canonicalID(for: small) })
+        tagged.navigate(to: .finderTag(.all))
+        wait(tagged)
+        check("所有标签包含自定义标签", tagged.displayedItems.contains { $0.id == FileItem.canonicalID(for: small) })
+        let remaining = try FinderTags.read(small)
+        check("移除单个标签不会删除其他标签", remaining == [custom])
+        try FinderTags.change(custom, on: small, add: false)
+        let cleared = try FinderTags.read(small)
+        check("移除最后一个标签后文件内容不变", cleared.isEmpty && (try? Data(contentsOf: small)) == Data("a".utf8))
         let oldField = a.sortField
         let oldAscending = a.sortAscendingFlag
         defer { a.sortField = oldField; a.sortAscendingFlag = oldAscending }
@@ -3216,6 +3242,17 @@ enum NativeTestSuite {
         let scopedModel = BrowserModel(engine: scopedEngine, startDirectory: nil, clipboardStore: clipboard)
         scopedModel.navigate(to: .category(.pdf)); wait(scopedModel)
         check("分类自定义上限实际生效", scopedModel.categoryResults.count == 3 && scopedModel.scanReport.limitReached)
+        let cachedIDs = scopedModel.categoryResults.map(\.id)
+        scopedModel.navigate(to: .home)
+        scopedModel.navigate(to: .category(.pdf))
+        check("返回分类立即展示缓存并在后台更新", !scopedModel.isBusy && scopedModel.isLoadingCategory && scopedModel.categoryResults.map(\.id) == cachedIDs)
+        scopedModel.selectedIDs = Set(cachedIDs.prefix(1))
+        wait(scopedModel)
+        check("分类后台更新保留当前选中项", !cachedIDs.isEmpty && scopedModel.selectedIDs == Set(cachedIDs.prefix(1)))
+        NotificationCenter.default.post(name: .winFileMemoryPressure, object: nil)
+        scopedModel.reload()
+        check("内存压力释放分类快照", scopedModel.isBusy && scopedModel.categoryResults.isEmpty)
+        wait(scopedModel)
         scanConfig.resultLimit = 0; scanPrefs.update(scanConfig)
         RunLoop.current.run(until: Date().addingTimeInterval(0.1)); wait(scopedModel)
         check("不限数量扫描全部指定目录", scopedModel.categoryResults.count == 3002 && !scopedModel.scanReport.limitReached)
@@ -7171,7 +7208,7 @@ enum NativeTestSuite {
         prefs.moveGroup(.categories, relativeTo: .favorites, edge: .before)
         check("拖到目标之前并保存顺序", prefs.groups[1] == .categories
               && UserDefaults.standard.stringArray(forKey: "SidebarGroupOrder") == prefs.groups.map(\.rawValue))
-        prefs.moveGroup(.categories, relativeTo: .android, edge: .after)
+        prefs.moveGroup(.categories, relativeTo: .tags, edge: .after)
         check("可越过中间分组放到末尾", prefs.groups == initialOrder.filter { $0 != .categories } + [.categories])
         prefs.moveGroup(.categories, relativeTo: .shortcuts, edge: .before)
         check("可放到首个分组之前", prefs.groups == [.categories] + initialOrder.filter { $0 != .categories })

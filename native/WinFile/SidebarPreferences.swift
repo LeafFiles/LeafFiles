@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SidebarGroup: String, CaseIterable, Codable, Transferable {
-    case shortcuts, favorites, workspaces, searches, categories, locations, network, android
+    case shortcuts, favorites, workspaces, searches, categories, locations, network, android, tags
 
     static let contentType = UTType(exportedAs: "local.leaffiles.sidebar-group")
 

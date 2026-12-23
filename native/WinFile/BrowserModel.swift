@@ -16,6 +16,7 @@ enum SidebarSelection: Hashable {
     /// 安卓设备页（显示该设备的存储位置）
     case androidDevice(serial: String)
     case category(FileCategory)
+    case finderTag(FinderTagColor)
 }
 
 enum CleanupSection: String, Codable {
@@ -566,6 +567,7 @@ final class BrowserModel: ObservableObject {
                 ?? L("view.androidDevice", "安卓设备")
         case .category(let category):
             return category.localizedName
+        case .finderTag(let color): return color.title
         case .folder(let url):
             if let (serial, path) = AndroidURL.split(url) {
                 if path == "/" { return androidRegistry.device(serial: serial)?.displayName ?? L("view.androidDevice", "安卓设备") }
@@ -639,6 +641,8 @@ final class BrowserModel: ObservableObject {
         case .category(let category):
             categoryFilter = category
             loadCategory(category)
+        case .finderTag(let color):
+            loadTaggedFiles(color)
         }
     }
 
@@ -661,6 +665,7 @@ final class BrowserModel: ObservableObject {
         case .storageCleanup: return "空间清理"
         case .androidDevice(let serial): return "安卓设备:\(serial)"
         case .category(let c): return "分类:\(c.rawValue)"
+        case .finderTag(let color): return color.title
         case .folder(let url): return "文件夹:\(url.lastPathComponent)"
         case nil: return "无"
         }
@@ -688,6 +693,7 @@ final class BrowserModel: ObservableObject {
     // MARK: - 加载
 
     func reload() {
+        if case .finderTag(let color) = selection { loadTaggedFiles(color); return }
         if isFileShelfView { FileShelfStore.shared.refresh(); return }
         if let store = activeStorageCleanup {
             if store.softwareMode { store.refreshSelectedSoftware() } else { store.scan() }
@@ -708,7 +714,7 @@ final class BrowserModel: ObservableObject {
         load(directory: dir, resetCategory: false)
     }
 
-    var canExpandScan: Bool { (isSearching || isCategoryView) && !isBusy && (scanReport.limitReached || scanReport.depthLimited || scanReport.visitLimitReached) }
+    var canExpandScan: Bool { (isSearching || isCategoryView) && !isBusy && !isLoadingCategory && (scanReport.limitReached || scanReport.depthLimited || scanReport.visitLimitReached) }
     func expandScan() {
         if scanEntryLimit != Int.max { scanEntryLimit = min(scanEntryLimit * 2, 2_000_000) }
         if let category = categoryFilter {
@@ -864,7 +870,7 @@ final class BrowserModel: ObservableObject {
     /// transfers, navigation history, filters and clipboard state remain intact.
     @discardableResult
     func reclaimReadOnlyResults() -> Bool {
-        guard !isSuspended, !isBusy, !isCleanupView, !isAndroidPath,
+        guard !isSuspended, !isBusy, !isLoadingCategory, !isCleanupView, !isAndroidPath,
               archiveProgress == nil, fileTransferProgress == nil, transferProgress == nil, deletionProgress == nil,
               !cleanupIsCleaning, showsFileList, currentDirectory?.isFileURL == true || isCategoryView,
               !items.isEmpty || !searchResults.isEmpty || !categoryResults.isEmpty else { return false }
@@ -1114,7 +1120,49 @@ final class BrowserModel: ObservableObject {
 
     /// 当前视图是否为「跨目录聚合」：分类与搜索结果来自多个目录，
     /// 因此需要「打开所在文件夹」才能回到文件的真实位置。
-    var isAggregatedView: Bool { isCategoryView || isSearching || isWeChatCleanupView }
+    var isAggregatedView: Bool { isCategoryView || isSearching || isWeChatCleanupView || tagFilter != nil }
+
+    var tagFilter: FinderTagColor? {
+        if case .finderTag(let color) = selection { return color }
+        return nil
+    }
+    private func loadTaggedFiles(_ color: FinderTagColor) {
+        beginPageLoad()
+        currentDirectory = nil
+        items = []
+        categoryFilter = nil
+        categoryResults = []
+        isSearching = false
+        searchResults = []
+        isBusy = true
+        statusMessage = color.title
+        let navigation = navigationID
+        let recent = engine.recentlyTagged
+        listingTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) {
+                FinderTags.matches(color, recent: recent, cancelled: { Task.isCancelled })
+            }
+            let results = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, !Task.isCancelled, self.navigationID == navigation else { return }
+            self.items = self.sortedItems(results)
+            self.selectedIDs.formIntersection(Set(results.map(\.id)))
+            self.isBusy = false
+            self.statusMessage = L("tags.count", "%@ · %d 项", color.title, results.count)
+        }
+    }
+    func editTag(_ tag: String, urls: [URL], add: Bool) {
+        Task {
+            let error = await Task.detached(priority: .userInitiated) { () -> String? in
+                do {
+                    for url in urls { try FinderTags.change(tag, on: url, add: add) }
+                    return nil
+                } catch { return error.localizedDescription }
+            }.value
+            engine.noteTagEdits(urls)
+            if let error { errorMessage = error }
+            NotificationCenter.default.post(name: .winFileFilesChanged, object: nil)
+        }
+    }
 
     /// 跳到指定文件所在的文件夹，并把它选中。
     ///
@@ -1831,21 +1879,25 @@ final class BrowserModel: ObservableObject {
         let budget = categoryLimit
         let depth = categoryDepth
         let entryLimit = scanEntryLimit
-        let oldSelection = selectedIDs
+        let roots = engine.categoryRoots(for: category)
+        let scope = FSEngine.ScanScope(roots: roots, limit: budget, depth: depth, entryLimit: entryLimit)
+        let snapshot = engine.snapshot(for: category, scope: scope)
+        let showSnapshot = snapshot != nil
         categoryFilter = category
         isSearching = false
         searchResults = []
-        categoryResults = []
-        scanReport = FileScanReport()
+        categoryResults = snapshot.map { sortedItems($0.items) } ?? []
+        scanReport = snapshot ?? FileScanReport()
         isLoadingCategory = true
-        isBusy = true
-        statusMessage = L("status.categoryLoading", "正在归类「%@」…", category.localizedName)
-        let roots = engine.categoryRoots(for: category)
+        isBusy = !showSnapshot
+        statusMessage = showSnapshot ? L("category.refresh", "正在后台更新「%@」…", category.localizedName)
+            : L("status.categoryLoading", "正在归类「%@」…", category.localizedName)
         categoryTask = Task { [weak self] in
             let report = await Task.detached(priority: .userInitiated) {
                 FileSystemService.categoryReport(category, under: roots, depth: depth, budget: budget,
                     entryLimit: entryLimit,
                     cancelled: { token.isCancelled }, partial: { items in
+                        guard !showSnapshot else { return }
                         DispatchQueue.main.async { [weak self] in
                             guard let self, self.categoryID == id, self.categoryFilter == category,
                                   self.isLoadingCategory, !token.isCancelled else { return }
@@ -1857,11 +1909,12 @@ final class BrowserModel: ObservableObject {
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.categoryID == id, self.categoryFilter == category else { return }
+                self.engine.remember(report, for: category, scope: scope)
                 self.scanReport = report
                 self.categoryResults = self.sortedItems(found)
                 self.isLoadingCategory = false
                 self.isBusy = false
-                self.selectedIDs = oldSelection.intersection(Set(found.map(\.id)))
+                self.selectedIDs.formIntersection(Set(found.map(\.id)))
                 if found.isEmpty {
                     self.statusMessage = L("status.categoryEmpty", "%@：没有找到文件", category.localizedName)
                 } else {
