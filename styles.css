@@ -549,6 +549,31 @@ h2 {
   border-radius: 10px;
 }
 .toolbar-preview img { display: block; width: 100%; height: auto; }
+.naming-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+  align-items: center;
+  gap: 32px;
+  margin-bottom: 14px;
+}
+.naming-guide p + p { margin-top: 8px; }
+.naming-guide .toolbar-preview { max-width: 400px; }
+.previous-release { margin-top: 14px; border-top: 1px solid var(--line); }
+.previous-release summary { padding: 14px 0 4px; font-size: 14px; color: var(--green); cursor: pointer; }
+.previous-release summary::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 10px 2px 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.previous-release[open] summary::before { transform: rotate(45deg); }
+@media (max-width: 900px) {
+  .naming-guide { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0; }
+}
 .maintenance-note .maintenance-progress {
   margin-top: 12px;
   color: var(--muted);

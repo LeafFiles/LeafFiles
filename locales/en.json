@@ -1,4 +1,13 @@
 {
+  "新建文件夹，直接输入名称。": "Name new folders as you create them.",
+  "2026.12.25 · 正式发布": "December 25, 2026 · Stable release",
+  "创建后也能立即改名": "Rename a folder right away",
+  "按 ⌘⇧N，或从工具栏、右键菜单选择「新建文件夹」。输入名称后按回车创建，按 Esc 取消。": "Press ⌘⇧N or choose New Folder from the toolbar or context menu. Type a name, then press Return to create the folder or Esc to cancel.",
+  "新文件夹会自动选中。按回车（默认设置）、F2 或右键选择「重命名」即可改名。名称已被占用时，直接在原输入框里修改后重试。": "The new folder stays selected. Press Return (the default), press F2 or right-click and choose Rename. If the name is taken, edit it in the same field and try again.",
+  "重命名时提示已有同名项目，输入框仍可编辑": "The Rename dialog keeps the name editable when a conflict occurs",
+  "放大查看重命名提示": "Enlarge the Rename dialog",
+  "感谢反馈新建文件夹后无法重命名问题的用户！": "Thanks to everyone who reported trouble renaming new folders.",
+  "上版回顾 · 访达标签与常用快捷键": "Previously in 3.0.6 · Finder tags and shortcuts",
   "用颜色标记文件，按标签找回来。": "Mark files with color. Find them by tag.",
   "2026.12.24 · 正式发布": "December 24, 2026 · Stable release",
   "从右键菜单添加访达标签": "Add Finder tags from the context menu",
