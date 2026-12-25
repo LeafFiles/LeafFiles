@@ -315,7 +315,7 @@ struct FileTableView: View {
 
         // 新建
         add(L("action.newFolder", "新建文件夹"), { dialog.wrappedValue = .newFolder },
-            enabled: inFolder, key: "N", symbol: "folder.badge.plus")
+            enabled: inFolder && model.canMutateFiles, key: "N", symbol: "folder.badge.plus")
         add(L("processing.text.new", "从模板新建文件"), { dialog.wrappedValue = .newFile },
             enabled: inFolder, symbol: "doc.badge.plus")
         if model.clipboardHasText {
@@ -771,7 +771,7 @@ struct FileBackgroundContextMenu: View {
             Divider()
         }
         Button(WLocalizedString("action.newFolder", comment: "新建文件夹")) { dialog = .newFolder }
-            .disabled(!model.supportsDirectoryCreation)
+            .disabled(!model.supportsDirectoryCreation || !model.canMutateFiles)
         Button(L("processing.text.new", "从模板新建文件")) { dialog = .newFile }
             .disabled(!model.supportsDirectoryCreation)
         if model.clipboardHasText {
@@ -954,7 +954,7 @@ struct FileItemContextMenu: View {
                 .disabled(!model.canMutateFiles)
         }
         Button(WLocalizedString("action.rename", comment: "重命名…")) {
-            if let target = item ?? model.selectedItems.first { dialog = .rename(target) }
+            if let target = targets.first { dialog = .rename(target) }
         }
         .disabled(selectedCount != 1)
         Button(model.deleteActionTitle, role: .destructive) {

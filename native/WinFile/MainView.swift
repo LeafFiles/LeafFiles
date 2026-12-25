@@ -248,10 +248,15 @@ struct MainView: View {
         }
     }
 
-    private var lifecycleContent: some View {
+    private var fileCommandContent: some View {
         startupContent
         .onReceive(operationHistory.$errorMessage.compactMap { $0 }) { error in
             model.errorMessage = error
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .winFileNewFolder)) { notification in
+            guard (notification.object as? TabManager) === tabManager, dialog == nil,
+                  model.supportsDirectoryCreation, model.canMutateFiles else { return }
+            dialog = .newFolder
         }
         .onReceive(NotificationCenter.default.publisher(for: .winFileBeginRename)) { notification in
             guard (notification.object as? TabManager ?? BrowserWindowCommands.shared.manager) === tabManager else { return }
@@ -262,6 +267,10 @@ struct MainView: View {
             guard (notification.object as? TabManager ?? BrowserWindowCommands.shared.manager) === tabManager else { return }
             openFolderPanel()
         }
+    }
+
+    private var lifecycleContent: some View {
+        fileCommandContent
         .onReceive(NotificationCenter.default.publisher(for: .winFileEditPath)) { notification in
             guard (notification.object as? TabManager) === tabManager else { return }
             beginEditingPath()
@@ -340,11 +349,19 @@ struct MainView: View {
             case .duplicates:
                 DuplicateFilesSheet(model: model)
             case .rename(let item):
-                RenameSheet(item: item) { newName in model.rename(item, to: newName) }
+                TextInputSheet(titleKey: "dialog.rename.title", defaultText: item.name,
+                               commitTitle: L("button.ok", "好"),
+                               hint: item.isDirectory ? nil : L("dialog.rename.hint", "扩展名不会被自动修改")) { name in
+                    try model.rename(item, to: name)
+                }
+                .onAppear(perform: model.beginNaming)
+                .onDisappear(perform: model.endNaming)
             case .newFolder:
                 TextInputSheet(titleKey: "dialog.newFolder.title", defaultText: WLocalizedString("default.newFolderName", comment: "新建文件夹")) { name in
-                    model.createFolder(named: name)
+                    try model.createFolder(named: name)
                 }
+                .onAppear(perform: model.beginNaming)
+                .onDisappear(perform: model.endNaming)
             case .newFile:
                 if let directory = model.currentDirectory, directory.isFileURL {
                     NewTextFileSheet(directory: directory)

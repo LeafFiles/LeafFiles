@@ -579,7 +579,7 @@ final class FSEngine: ObservableObject {
     // MARK: - 文件操作（全部原生 API）
 
     nonisolated static func createFolder(in directory: URL, named name: String) throws -> URL {
-        let target = uniqueURL(in: directory, name: name, isDirectory: true)
+        let target = uniqueURL(in: directory, name: try checkedName(name), isDirectory: true)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
         return target
     }
@@ -590,12 +590,17 @@ final class FSEngine: ObservableObject {
         return target
     }
 
-    nonisolated static func rename(_ item: FileItem, to newName: String) throws -> URL {
+    nonisolated static func checkedName(_ newName: String) throws -> String {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         // "/" 与 ":" 在 macOS 文件名中非法（POSIX 层允许 ":"，但访达会显示成 "/"，
         // 跨应用复制时还会出问题，因此一并拒绝）
         guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
               !trimmed.contains("/"), !trimmed.contains(":"), !trimmed.contains("\0") else { throw FSError.invalidName }
+        return trimmed
+    }
+
+    nonisolated static func rename(_ item: FileItem, to newName: String) throws -> URL {
+        let trimmed = try checkedName(newName)
         let target = item.url.deletingLastPathComponent().appendingPathComponent(trimmed)
         guard target.path != item.url.path else { return item.url }
         try moveWithoutReplacing(from: item.url, to: target)
@@ -695,6 +700,7 @@ enum FSError: LocalizedError {
     case volumeUnavailable(URL)
     case notAuthorized(URL)
     case invalidName
+    case operationInProgress
     case nameExists(String)
     case recursiveTransfer(String)
 
@@ -712,6 +718,8 @@ enum FSError: LocalizedError {
             return WLocalizedString("error.notAccessible", comment: "无法访问该位置")
         case .invalidName:
             return WLocalizedString("error.invalidName", comment: "名称不合法")
+        case .operationInProgress:
+            return L("shelf.transferBusy", "请等待当前文件操作完成。")
         case .nameExists(let name):
             return String(format: WLocalizedString("error.nameExists", comment: "同名已存在"), name)
         case .recursiveTransfer(let name):

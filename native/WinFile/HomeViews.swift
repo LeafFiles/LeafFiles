@@ -39,8 +39,9 @@ struct HomeView: View {
         add(L("view.thisPC", "此电脑"), { model.loadThisPC() }, symbol: "internaldrive")
         add(L("view.applications", "应用程序"), { model.navigate(to: .applications) }, symbol: "square.grid.2x2")
         menu.addItem(.separator())
-        add(L("action.newFolder", "新建文件夹"), { model.createFolder(named: L("default.newFolderName", "新建文件夹")) },
-            symbol: "folder.badge.plus", enabled: model.currentDirectory != nil)
+        add(L("action.newFolder", "新建文件夹"), {
+            NotificationCenter.default.post(name: .winFileNewFolder, object: manager)
+        }, symbol: "folder.badge.plus", enabled: model.supportsDirectoryCreation && model.canMutateFiles)
         add(L("action.paste", "粘贴"), { model.paste() },
             symbol: "clipboard", enabled: model.currentDirectory != nil && model.clipboard != nil)
         return menu

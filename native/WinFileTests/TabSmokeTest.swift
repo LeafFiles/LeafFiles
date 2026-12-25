@@ -103,9 +103,58 @@ enum TabSmokeTest {
             check("加载文件列表", false)
             return false
         }
+        model.layout = .details
+        await pump(0.25)
+        let original = directory.appendingPathComponent("新建测试", isDirectory: true)
+        let renamed = directory.appendingPathComponent("重新命名 01", isDirectory: true)
+        func replaceSheetName(_ name: String) async -> Bool {
+            guard let editor = window.attachedSheet?.firstResponder as? NSTextView else { return false }
+            editor.selectAll(nil)
+            editor.insertText(name, replacementRange: editor.selectedRange())
+            await pump(0.1)
+            await press(36, characters: "\r")
+            await pump(0.45)
+            return true
+        }
+        window.makeKeyAndOrderFront(nil)
+        await pump(0.15)
+        await press(45, characters: "N", modifiers: [.command, .shift])
+        if window.attachedSheet == nil {
+            lines.append("  快捷键窗口 key=\(window.isKeyWindow) 可创建=\(model.supportsDirectoryCreation) 空闲=\(model.canMutateFiles) 项目数=\(model.displayedItems.count)")
+        }
+        check("⌘⇧N 先显示命名框，不直接创建默认文件夹", window.attachedSheet != nil && model.displayedItems.count == 2)
+        if window.attachedSheet != nil {
+            let typed = await replaceSheetName(original.lastPathComponent)
+            check("输入自定义名称后创建文件夹", typed && fm.fileExists(atPath: original.path))
+        }
+        check("新建后选中新文件夹而非原选项", model.selectedIDs == [FileItem.canonicalID(for: original)])
+        if model.selectedIDs == [FileItem.canonicalID(for: original)] {
+            await press(36, characters: "\r")
+            let conflict = await replaceSheetName(folder.lastPathComponent)
+            check("重名时保留输入框供修改", conflict && window.attachedSheet != nil && fm.fileExists(atPath: original.path))
+            let typed = await replaceSheetName(renamed.lastPathComponent)
+            check("新建后按回车改名并保留选择", typed && fm.fileExists(atPath: renamed.path)
+                  && !fm.fileExists(atPath: original.path) && model.selectedIDs == [FileItem.canonicalID(for: renamed)])
+        }
+        if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+        guard await selectFolderFixture() else { return false }
+        await press(36, characters: "\r")
+        let incoming = directory.appendingPathComponent("外部新建", isDirectory: true)
+        try? fm.createDirectory(at: incoming, withIntermediateDirectories: false)
+        let incomingID = FileItem.canonicalID(for: incoming)
+        await pump(1.2)
+        check("输入名称期间延后目录监听刷新", window.attachedSheet != nil && model.canMutateFiles
+              && fm.fileExists(atPath: incoming.path) && !model.displayedItems.contains { $0.id == incomingID })
+        if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+        for _ in 0..<30 {
+            if model.displayedItems.contains(where: { $0.id == incomingID }) { break }
+            await pump(0.1)
+        }
+        check("取消改名后显示外部新增的目录", model.displayedItems.contains { $0.id == incomingID })
         for layout in ViewLayout.allCases {
             model.layout = layout
             await pump(0.25)
+            guard await selectFolderFixture() else { return false }
             await press(36, characters: "\r")
             check("\(layout.rawValue) 回车打开重命名对话框", window.attachedSheet != nil && isShowing(directory))
             if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }

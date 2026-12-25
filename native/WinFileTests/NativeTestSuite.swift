@@ -3064,7 +3064,7 @@ enum NativeTestSuite {
         model.deleteSelection(permanently: true)
         check("微信右键清理仍要求确认且不会直接删除", store.confirmsTrash && store.pendingTrashFiles.map(\.url) == [first] && fm.fileExists(atPath: first.path))
         store.confirmsTrash = false
-        model.rename(snapshot, to: "renamed.txt")
+        try model.rename(snapshot, to: "renamed.txt")
         waitForOperations()
         let renamed = root.appendingPathComponent("renamed.txt")
         check("微信重命名使用共享操作并刷新结果", !fm.fileExists(atPath: first.path) && store.result.files.contains { $0.url == renamed })
@@ -3209,7 +3209,7 @@ enum NativeTestSuite {
         guard let selected = a.displayedItems.first(where: { $0.name == "alpha.pdf" }) else {
             check("分类测试附件存在", false); return
         }
-        a.rename(selected, to: "renamed.pdf"); wait(a)
+        try a.rename(selected, to: "renamed.pdf"); wait(a)
         check("分类改名后刷新不残留旧名称", a.isCategoryView && a.displayedItems.contains { $0.name == "renamed.pdf" } && !a.displayedItems.contains { $0.name == "alpha.pdf" })
         let many = root.appendingPathComponent("Many")
         try fm.createDirectory(at: many, withIntermediateDirectories: true)
@@ -4549,6 +4549,34 @@ enum NativeTestSuite {
         check("创建文件夹", fm.fileExists(atPath: folder.path))
         let second = try FSEngine.createFolder(in: sandbox, named: "新建文件夹")
         check("重名自动加序号", second.lastPathComponent == "新建文件夹 2", second.lastPathComponent)
+
+        let naming = BrowserModel(engine: FSEngine(), startDirectory: folder)
+        waitFor { !naming.isBusy }
+        try naming.createFolder(named: "项目")
+        waitFor { !naming.isBusy }
+        let firstID = FileItem.canonicalID(for: folder.appendingPathComponent("项目"))
+        check("新建后选中刚创建的目录", naming.selectedIDs == [firstID])
+        try naming.createFolder(named: "项目")
+        waitFor { !naming.isBusy }
+        check("同名新建选中带序号的目录", naming.selectedItems.map(\.name) == ["项目 2"])
+        if let created = naming.selectedItems.first {
+            do {
+                try naming.rename(created, to: "项目")
+                check("重名不覆盖原目录", false)
+            } catch FSError.nameExists {
+                check("重名不覆盖原目录", fm.fileExists(atPath: created.url.path) && fm.fileExists(atPath: firstID))
+            }
+            try naming.rename(created, to: "  工作资料  ")
+            waitFor { !naming.isBusy }
+            check("改名后保持选中且旧目录消失", naming.selectedItems.map(\.name) == ["工作资料"]
+                  && !fm.fileExists(atPath: created.url.path) && fm.fileExists(atPath: firstID))
+        }
+        do {
+            try naming.createFolder(named: "项目/嵌套")
+            check("新建不能意外创建子路径", false)
+        } catch FSError.invalidName {
+            check("新建不能意外创建子路径", !fm.fileExists(atPath: folder.appendingPathComponent("项目/嵌套").path))
+        }
 
         let file = try FSEngine.createTextFile(in: sandbox, named: "笔记.txt", contents: "内容A")
         check("创建文件并写入内容", (try? String(contentsOf: file, encoding: .utf8)) == "内容A")

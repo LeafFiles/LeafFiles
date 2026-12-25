@@ -168,6 +168,8 @@ final class BrowserModel: ObservableObject {
     private var watchedDirectory: URL?
     private var watchesChanges = false
     private var directoryRefreshTask: Task<Void, Never>?
+    private var isNaming = false
+    private var deferredNamingRefresh: URL?
     private var filesChangedSubscription: AnyCancellable?
 
     private static let folderDisplaysKey = "FolderDisplays.v1"
@@ -900,12 +902,28 @@ final class BrowserModel: ObservableObject {
             Task { @MainActor [weak self] in self?.scheduleDirectoryRefresh(directory) }
         }
     }
+    func beginNaming() { isNaming = true }
+
+    func endNaming() {
+        isNaming = false
+        guard let directory = deferredNamingRefresh else { return }
+        deferredNamingRefresh = nil
+        guard watchesChanges, currentDirectory?.path == directory.path, canMutateFiles else { return }
+        reload()
+    }
+
     private func scheduleDirectoryRefresh(_ directory: URL) {
         directoryRefreshTask?.cancel()
         directoryRefreshTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled, let self, self.currentDirectory?.path == directory.path,
                   !self.isBusy, self.archiveProgress == nil, self.fileTransferProgress == nil else { return }
+            // A creation also triggers the watcher. Don't start a second listing
+            // while the user is submitting a name, which would block the rename.
+            if self.isNaming {
+                self.deferredNamingRefresh = directory
+                return
+            }
             // Read on the listing worker; a disconnected volume remains visible with Retry.
             self.reload()
         }
@@ -2558,39 +2576,43 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    func rename(_ item: FileItem, to newName: String) {
-        guard canMutateFiles else { return }
+    func rename(_ item: FileItem, to newName: String) throws {
+        guard canMutateFiles else { throw FSError.operationInProgress }
         // 安卓条目走 MTP 重命名
         if AndroidURL.isAndroid(item.url),
            let entry = androidEntries.first(where: { $0.path == item.url.path }) {
             renameAndroid(entry, to: newName)
             return
         }
-        do {
-            let target = try FSEngine.rename(item, to: newName)
-            if target.path != item.url.path, let move = FileMoveRecord(original: item.url, current: target) {
-                FileOperationHistory.shared.record(title: L("action.rename", "重命名"), moves: [move])
-            }
-            statusMessage = WLocalizedString("status.renamed", comment: "已重命名")
-            reload()
-        } catch {
-            errorMessage = error.localizedDescription
+        let target = try FSEngine.rename(item, to: newName)
+        if target.path != item.url.path, let move = FileMoveRecord(original: item.url, current: target) {
+            FileOperationHistory.shared.record(title: L("action.rename", "重命名"), moves: [move])
         }
+        statusMessage = WLocalizedString("status.renamed", comment: "已重命名")
+        refreshAfterNaming(target)
     }
 
-    func createFolder(named name: String) {
+    func createFolder(named name: String) throws {
+        guard canMutateFiles else { throw FSError.operationInProgress }
+        guard let directory = currentDirectory, supportsDirectoryCreation else { throw FSError.invalidName }
         if isAndroidPath {
             createAndroidFolder(named: name)
             return
         }
-        guard let directory = currentDirectory else { return }
-        do {
-            let url = try FSEngine.createFolder(in: directory, named: name)
-            statusMessage = String(format: WLocalizedString("status.created", comment: "已创建"), url.lastPathComponent)
-            reload()
-        } catch {
-            errorMessage = error.localizedDescription
+        let url = try FSEngine.createFolder(in: directory, named: name)
+        statusMessage = String(format: WLocalizedString("status.created", comment: "已创建"), url.lastPathComponent)
+        refreshAfterNaming(url)
+    }
+
+    private func refreshAfterNaming(_ url: URL) {
+        deferredNamingRefresh = nil
+        if case .folder = selection, !isSearching, url.isFileURL {
+            // Clear the old target before the async listing arrives. The actual
+            // URL may carry a numeric suffix when the requested name was taken.
+            selectedIDs = []
+            pendingSelectionID = FileItem.canonicalID(for: url)
         }
+        reload()
     }
 
     func createTextFile(named name: String, contents: String = "") {

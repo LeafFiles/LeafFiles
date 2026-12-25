@@ -424,10 +424,10 @@ struct WinFileCommands: Commands {
             Divider()
 
             Button(WLocalizedString("menu.newFolder", comment: "新建文件夹")) {
-                model?.createFolder(named: WLocalizedString("default.newFolderName", comment: "新建文件夹"))
+                NotificationCenter.default.post(name: .winFileNewFolder, object: windowCommands.manager)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
-            .disabled(model?.currentDirectory == nil)
+            .disabled(model?.supportsDirectoryCreation != true || model?.canMutateFiles != true)
 
             Button(WLocalizedString("action.getInfo", comment: "显示简介")) {
                 if let model { model.showFinderInfo(for: model.selectedItems) }
@@ -578,6 +578,7 @@ extension Notification.Name {
     static let winFileSearch = Notification.Name("WinFileSearch")
     static let winFileEditPath = Notification.Name("WinFileEditPath")
     static let winFileOpenFolder = Notification.Name("WinFileOpenFolder")
+    static let winFileNewFolder = Notification.Name("WinFileNewFolder")
     static let winFileShowHelp = Notification.Name("WinFileShowHelp")
     static let winFileGetInfo = Notification.Name("WinFileGetInfo")
     static let winFileNewTab = Notification.Name("WinFileNewTab")

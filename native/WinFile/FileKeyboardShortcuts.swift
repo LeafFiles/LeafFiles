@@ -73,6 +73,14 @@ struct FileKeyboardShortcuts: NSViewRepresentable {
                     return nil
                 }
                 guard model.showsFileList || model.isCleanupView || model.isAndroidPath else { return event }
+                // A cached table can receive the key before the menu has
+                // switched windows. Route creation to the event's own pane.
+                if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "n" {
+                    if !event.isARepeat, model.supportsDirectoryCreation, model.canMutateFiles {
+                        NotificationCenter.default.post(name: .winFileNewFolder, object: manager)
+                    }
+                    return nil
+                }
                 if isSelectAll {
                     if !event.isARepeat { model.selectAll() }
                     return nil

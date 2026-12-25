@@ -55,7 +55,17 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.6
+## What’s new in v3.0.7
+
+Fixed an issue that made it difficult to rename a new folder right away. Press ⌘⇧N or choose **New Folder** from the toolbar or context menu. Type a name and press Return. The new folder stays selected, so you can press Return (the default) or F2 to rename it.
+
+If the name is taken, the Rename dialog stays open so you can edit the name and try again.
+
+<img src="docs/screenshots/rename-307.png" width="400" alt="Rename dialog with an editable name and a warning that the name is taken">
+
+Thanks to everyone who reported this issue. [Full v3.0.7 release notes](docs/releases/v3.0.7.md#english)
+
+### v3.0.6
 
 Right-click a local file or folder and choose **Tags** to add a color or a custom name. Scroll down the sidebar to filter by color. Drag the handle next to **Tags** to move it to the top, as shown here.
 

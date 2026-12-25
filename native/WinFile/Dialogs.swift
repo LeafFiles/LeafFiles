@@ -2,71 +2,25 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 重命名
-
-struct RenameSheet: View {
-    @ObservedObject private var localization = Localization.shared
-    let item: FileItem
-    let onCommit: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @FocusState private var focused: Bool
-
-    init(item: FileItem, onCommit: @escaping (String) -> Void) {
-        self.item = item
-        self.onCommit = onCommit
-        _name = State(initialValue: item.name)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(WLocalizedString("dialog.rename.title", comment: "重命名")).font(.headline)
-            TextField(WLocalizedString("dialog.name", comment: "名称"), text: $name)
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
-                .onSubmit(commit)
-                .frame(width: 360)
-            Text(WLocalizedString("dialog.rename.hint", comment: "扩展名不会被自动修改"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack {
-                Spacer()
-                Button(WLocalizedString("button.cancel", comment: "取消")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(WLocalizedString("button.ok", comment: "好"), action: commit)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-        .padding(20)
-        .onAppear { focused = true }
-    }
-
-    private func commit() {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        onCommit(trimmed)
-        dismiss()
-    }
-}
-
-// MARK: - 通用文本输入
+// MARK: - 命名与通用文本输入
 
 struct TextInputSheet: View {
     @ObservedObject private var localization = Localization.shared
     let titleKey: String
     let commitTitle: String
-    let defaultText: String
-    let onCommit: (String) -> Void
+    let hint: String?
+    let onCommit: (String) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
+    @State private var failure: String?
+    @State private var submitted = false
     @FocusState private var focused: Bool
 
-    init(titleKey: String, defaultText: String, commitTitle: String = L("button.create", "创建"), onCommit: @escaping (String) -> Void) {
+    init(titleKey: String, defaultText: String, commitTitle: String = L("button.create", "创建"),
+         hint: String? = nil, onCommit: @escaping (String) throws -> Void) {
         self.commitTitle = commitTitle
         self.titleKey = titleKey
-        self.defaultText = defaultText
+        self.hint = hint
         self.onCommit = onCommit
         _text = State(initialValue: defaultText)
     }
@@ -78,7 +32,14 @@ struct TextInputSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit(commit)
-                .frame(width: 340)
+                .onChange(of: text) { _ in failure = nil }
+                .frame(width: 360)
+            if let failure {
+                Text(failure).font(.caption).foregroundStyle(.red)
+                    .frame(width: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            } else if let hint {
+                Text(hint).font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
                 Button(WLocalizedString("button.cancel", comment: "取消")) { dismiss() }
@@ -86,6 +47,7 @@ struct TextInputSheet: View {
                 Button(commitTitle, action: commit)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
+                    .disabled(submitted || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)
@@ -94,9 +56,15 @@ struct TextInputSheet: View {
 
     private func commit() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        onCommit(trimmed)
-        dismiss()
+        guard !submitted, !trimmed.isEmpty else { return }
+        do {
+            try onCommit(trimmed)
+            submitted = true
+            dismiss()
+        } catch {
+            failure = error.localizedDescription
+            focused = true
+        }
     }
 }
 
