@@ -538,16 +538,15 @@ struct FileIconGridView: View {
         let markedLocal = info.draggingPasteboard.types?.contains(NSPasteboard.PasteboardType("local.leaffiles.internal-file-drag")) == true
         let isLocal = dragState.isLocal || DragMoveIndicator.shared.hasPreview || markedLocal
         dragState.isLocal = isLocal
-        if isLocal, case .move = SidebarFolderDrop.operationForLocalDrag(currentDirectory: current) {
-            dragState.isMove = true
-        } else { dragState.isMove = false }
         let cursor = info.draggingDestinationWindow?.convertPoint(toScreen: info.draggingLocation)
         if DragPreviewGeometry.shared.usesManagedDrag, let cursor {
             DragMoveIndicator.shared.positionOverlay(screenCenter: cursor)
         }
         let target = DragPreviewGeometry.shared.destination(currentDirectory: current, local: isLocal, cursor: cursor)
         let localCount = markedLocal ? info.draggingPasteboard.pasteboardItems?.count : nil
-        let feedback = SidebarFolderDrop.feedback(current: current, folder: target, localCount: localCount, canArrange: canArrange)
+        let feedback = SidebarFolderDrop.feedback(current: current, folder: target, localCount: localCount,
+                                                  canArrange: canArrange, intent: model.dropIntent(local: markedLocal))
+        dragState.isMove = feedback.kind == .move
         let operation = FileDropPolicy.permittedOperation(preferMove: dragState.isMove, allowed: info.draggingSourceOperationMask)
         let visible = operation.isEmpty || !current.isFileURL ? nil : feedback
         if visible != dropFeedback { dropFeedback = visible }
@@ -574,13 +573,12 @@ struct FileIconGridView: View {
         guard DragPreviewGeometry.shared.usesManagedDrag, let current = model.currentDirectory else { return }
         dragState.nativeExitGeneration &+= 1
         dragState.isLocal = true
-        if case .move = SidebarFolderDrop.operationForLocalDrag(currentDirectory: current) { dragState.isMove = true }
-        else { dragState.isMove = false }
         let target = screenPoint.flatMap {
             DragPreviewGeometry.shared.destination(currentDirectory: current, local: true, cursor: $0)
         }
         let feedback = SidebarFolderDrop.feedback(current: current, folder: target,
-            localCount: SidebarFolderDrop.currentDraggedURLs.count, canArrange: canArrange)
+            localCount: SidebarFolderDrop.currentDraggedURLs.count, canArrange: canArrange, intent: model.dropIntent(local: true))
+        dragState.isMove = feedback.kind == .move
         if dragState.nativeActive, dropFeedback != nil, dropFeedback != feedback { dropFeedback = feedback }
         let show = feedback.kind == .move
         if dragState.destination != target || dragState.showsMoveIndicator != show {
@@ -648,13 +646,15 @@ struct FileIconGridView: View {
             return false
         }
         guard !sources.isEmpty else { return false }
+        let markedLocal = info.draggingPasteboard.types?.contains(NSPasteboard.PasteboardType("local.leaffiles.internal-file-drag")) == true
+        let intent = model.dropIntent(local: markedLocal)
         if let target {
-            model.dropFiles(sources, from: current, to: target, failed: 0)
+            model.dropFiles(sources, from: current, to: target, intent: intent)
         } else if canArrange, sources.count == 1,
                   FileItem.canonicalID(for: sources[0].deletingLastPathComponent()) == FileItem.canonicalID(for: current) {
             savePosition(sources[0], at: point)
         } else {
-            model.dropFiles(sources, from: current, to: current, failed: 0)
+            model.dropFiles(sources, from: current, to: current, intent: intent)
         }
         return true
     }
@@ -710,12 +710,11 @@ struct IconGridFallbackDropDelegate: DropDelegate {
         if state.nativeActive { return DropProposal(operation: state.isMove ? .move : .copy) }
         let markedLocal = SidebarFolderDrop.isLocal(info)
         let local = markedLocal || DragMoveIndicator.shared.hasPreview
-        let move: Bool
-        if local, case .move = SidebarFolderDrop.operationForLocalDrag(currentDirectory: directory) { move = true }
-        else { move = false }
         let target = DragPreviewGeometry.shared.destination(currentDirectory: directory, local: local)
         let count = markedLocal ? info.itemProviders(for: [.fileURL]).count : nil
-        let preview = SidebarFolderDrop.feedback(current: directory, folder: target, localCount: count, canArrange: canArrange)
+        let preview = SidebarFolderDrop.feedback(current: directory, folder: target, localCount: count,
+                                                 canArrange: canArrange, intent: model.dropIntent(local: markedLocal))
+        let move = preview.kind == .move
         if directory.isFileURL, preview != feedback { feedback = preview }
         let show = preview.kind == .move
         state.isLocal = local
@@ -742,12 +741,13 @@ struct IconGridFallbackDropDelegate: DropDelegate {
         state.isMove = false
         state.showsMoveIndicator = false
         DragPreviewGeometry.shared.restoreSourceIcon()
+        let intent = model.dropIntent(local: SidebarFolderDrop.isLocal(info))
         SidebarFolderDrop.load(providers) { urls, failed in
-            if let target { model.dropFiles(urls, from: directory, to: target, failed: failed) }
+            if let target { model.dropFiles(urls, from: directory, to: target, failed: failed, intent: intent) }
             else if canArrange, failed == 0, urls.count == 1,
                     FileItem.canonicalID(for: urls[0].deletingLastPathComponent()) == FileItem.canonicalID(for: directory) {
                 place(urls[0], point)
-            } else { model.dropFiles(urls, from: directory, to: directory, failed: failed) }
+            } else { model.dropFiles(urls, from: directory, to: directory, failed: failed, intent: intent) }
         }
         return true
     }

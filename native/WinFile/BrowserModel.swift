@@ -2410,17 +2410,18 @@ final class BrowserModel: ObservableObject {
 
     func observeShelfTransfer(_ request: LocalFileTransfer) { observeTransfer(.files(request)) }
 
-    func dropFiles(_ urls: [URL], from current: URL, to destination: URL, failed: Int = 0) {
+    func dropFiles(_ urls: [URL], from current: URL, to destination: URL, failed: Int = 0,
+                   intent: FileDropIntent = FileDropIntent()) {
         guard failed == 0 else {
             statusMessage = L("operation.dropReadFailed", "无法读取拖入的部分文件，请重试。")
             return
         }
         let files = urls.filter(\.isFileURL)
-        switch FileDropPolicy.action(for: files, currentDirectory: current, destination: destination) {
+        switch FileDropPolicy.action(for: files, currentDirectory: current, destination: destination, intent: intent) {
         case .move:
-            startFileTransfer(files, to: destination, mode: .move)
+            startFileTransfer(files, to: destination, mode: .move, quietSuccess: !intent.otherPanes.isEmpty)
         case .copy:
-            startFileTransfer(files, to: destination, mode: .copy)
+            startFileTransfer(files, to: destination, mode: .copy, quietSuccess: !intent.otherPanes.isEmpty)
         case .mixed:
             statusMessage = L("operation.dropMixedSources", "请分别拖放当前目录和其他目录的文件。")
         case .ignore:
@@ -2435,20 +2436,22 @@ final class BrowserModel: ObservableObject {
     }
 
     private func startFileTransfer(_ urls: [URL], to directory: URL, mode: FSEngine.TransferMode,
-                                   clipboardGeneration: Int? = nil) {
+                                   clipboardGeneration: Int? = nil, quietSuccess: Bool = false) {
         guard canMutateFiles, !urls.isEmpty else { return }
         let request = LocalFileTransfer(urls: urls, destination: directory, mode: mode, clipboardGeneration: clipboardGeneration)
-        observeTransfer(.files(request))
+        observeTransfer(.files(request), quietSuccess: quietSuccess)
     }
 
-    private func observeTransfer(_ work: TransferWork, retrying previous: TransferJob? = nil) {
+    private func observeTransfer(_ work: TransferWork, retrying previous: TransferJob? = nil, quietSuccess: Bool = false) {
         let navigation = navigationID
         let progress: (FileTransferProgress) -> Void = { [weak self] value in self?.fileTransferProgress = value }
         let finish: (FileTransferOutcome) -> Void = { [weak self] outcome in
             guard let self else { return }
             var summary = outcome
             if case .files(let request) = work, request.shelf != nil { summary.retryURLs = [] }
-            self.lastTransferOutcome = summary
+            let clean = !summary.cancelled && summary.failures.isEmpty && summary.conflicts.isEmpty
+                && summary.alreadyAtDestination == 0 && summary.delegatedRemoteTransfers == 0 && !summary.completed.isEmpty
+            self.lastTransferOutcome = quietSuccess && clean ? nil : summary
             self.fileTransferProgress = nil
             if self.navigationID == navigation {
                 self.isBusy = false

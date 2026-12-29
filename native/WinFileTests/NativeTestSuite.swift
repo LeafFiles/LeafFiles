@@ -3424,10 +3424,22 @@ enum NativeTestSuite {
         DragPreviewGeometry.shared.restoreSourceIcon()
         dragPasteboard.releaseGlobally()
         _ = SidebarFolderDrop.provider(for: dragFolder)
-        let localOperation = SidebarFolderDrop.operationForLocalDrag(currentDirectory: source)
-        let isLocalMove: Bool
-        if case .move = localOperation { isLocalMove = true } else { isLocalMove = false }
-        check("识别本地拖动后可重新确定移动操作", isLocalMove)
+        let paneDrag = FileDropIntent(otherPanes: [target])
+        let optionDrag = FileDropIntent(otherPanes: [target], optionCopy: true)
+        check("同卷分屏拖放默认移动", FileDropPolicy.action(for: [externalFile], currentDirectory: source,
+              destination: source, intent: paneDrag) == .move)
+        check("按住 Option 分屏拖入子目录复制", FileDropPolicy.action(for: [externalFile], currentDirectory: source,
+              destination: dragTarget, intent: optionDrag) == .copy)
+        check("未确认卷归属时只复制", FileDropPolicy.action(for: [target.appendingPathComponent("missing")],
+              currentDirectory: source, destination: source, intent: paneDrag) == .copy)
+        check("分屏拖动不移动未匹配的来源", FileDropPolicy.action(for: [externalFile],
+              currentDirectory: source, destination: source, intent: FileDropIntent(otherPanes: [dragTarget])) == .copy)
+        _ = SidebarFolderDrop.provider(for: externalFile)
+        check("按下或松开 Option 会更新同一目标的拖动反馈",
+              SidebarFolderDrop.feedback(current: source, folder: nil, localCount: 1, intent: paneDrag).kind == .move &&
+              SidebarFolderDrop.feedback(current: source, folder: nil, localCount: 1, intent: optionDrag).kind == .copy &&
+              SidebarFolderDrop.feedback(current: source, folder: nil, localCount: 1, intent: paneDrag).kind == .move)
+        _ = SidebarFolderDrop.provider(for: dragFolder)
         check("本地拖动在文件夹上显示移动提示", SidebarFolderDrop.feedback(current: source, folder: dragTarget, localCount: 1).kind == .move)
         check("本地拖动自身不显示剪刀", SidebarFolderDrop.feedback(current: source, folder: dragFolder, localCount: 1).kind == .unchanged)
         check("已知来源数量与提供项不一致时提示中性目标", SidebarFolderDrop.feedback(current: source, folder: dragTarget, localCount: 2).kind == .destination)
@@ -5167,6 +5179,17 @@ enum NativeTestSuite {
               libraryDiagnostics.summary.contains("usbBusy") && libraryDiagnostics.summary.contains("session:8194"))
         for value in 0..<100 { libraryDiagnostics.append(Data(String(format: "PTP Layer error %04x\n", value).utf8)) }
         check("MTP 库错误码记录有数量上限", libraryDiagnostics.summary.split(separator: ",").count <= 18)
+
+        // The first pool must drain even on failure, before a second poll starts.
+        let drained = DispatchSemaphore(value: 0)
+        let probe = AndroidDeviceMonitor(onSnapshot: { _ in }, onFailure: { _ in }, presence: {
+            _ = Unmanaged.passRetained(MTPPoolProbe(drained)).autorelease()
+            throw MTPError.noDevice
+        }, interval: 0.01)
+        probe.start()
+        let released = drained.wait(timeout: .now() + 2) == .success
+        probe.stop()
+        check("MTP 检测异常时每轮自动释放池及时排空", released)
 
         let events = MTPMonitorFixture(ready)
         let watcher = AndroidDeviceMonitor(
@@ -8219,6 +8242,12 @@ private final class MTPVideoReadStats: @unchecked Sendable {
     }
     var bytes: Int64 { lock.lock(); defer { lock.unlock() }; return total }
     var maxOffset: Int64 { lock.lock(); defer { lock.unlock() }; return furthest }
+}
+
+private final class MTPPoolProbe: NSObject {
+    private let drained: DispatchSemaphore
+    init(_ drained: DispatchSemaphore) { self.drained = drained }
+    deinit { drained.signal() }
 }
 
 private final class MTPMonitorFixture: @unchecked Sendable {

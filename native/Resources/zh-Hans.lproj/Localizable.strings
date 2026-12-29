@@ -1506,6 +1506,10 @@
 "shelf.title" = "文件中转区";
 "shelf.count" = "文件中转区（%d）";
 "shelf.add" = "加入文件中转区";
+"split.transferBar" = "显示分屏传输栏";
+"split.dragHint" = "分屏间拖放时，同卷移动，跨卷复制。按住 Option 可复制。";
+"shelf.overlay" = "显示中转区浮窗";
+"shelf.overlay.hint" = "关闭后隐藏刘海和侧边把手，仍可从侧栏使用文件中转区。";
 "shelf.presentation" = "中转区显示方式";
 "shelf.settings" = "中转区设置…";
 "shelf.manage" = "管理中转区";

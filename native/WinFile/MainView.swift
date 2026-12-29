@@ -14,6 +14,7 @@ struct MainView: View {
     @StateObject private var reader: ActiveTabReader
     private var tabManager: TabManager { reader.manager }
     @AppStorage("Layout.ShowSidebar") private var showSidebar = true
+    @AppStorage("Layout.ShowSplitTransferBar") private var showSplitTransferBar = false
     @AppStorage("Layout.ShowInspector") private var showInspector = true
     @AppStorage(PaneLayout.sidebarKey) private var sidebarWidth = 216.0
     @AppStorage(PaneLayout.inspectorKey) private var inspectorWidth = 264.0
@@ -772,7 +773,7 @@ struct MainView: View {
             if let group = tabManager.activeSplitGroup, !panes.isEmpty {
                 VStack(spacing: 0) {
                     splitContent(panes, group: group)
-                    if isSplitDisplayed {
+                    if isSplitDisplayed && showSplitTransferBar {
                         splitTransferActions(panes)
                     }
                 }

@@ -397,6 +397,10 @@ enum TabSmokeTest {
 
     private static func testSplitTransfers(in directory: URL, window: NSWindow, engine: FSEngine,
                                            check: (String, Bool) -> Void) async {
+        let key = "Layout.ShowSplitTransferBar"
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
         let fm = FileManager.default
         let left = directory.appendingPathComponent("First/Delivery", isDirectory: true)
         let right = directory.appendingPathComponent("Second/Delivery", isDirectory: true)
@@ -470,6 +474,24 @@ enum TabSmokeTest {
         let moveFinished = await waitFor { finished(.move, from: incoming, to: left) }
         check("切换活动栏后点击移动，文件反向抵达且原位置已清空", movePressed && moveFinished && !fm.fileExists(atPath: incoming.path)
               && (try? Data(contentsOf: moved)) == moveBytes && (try? Data(contentsOf: copied)) == copyBytes)
+
+        UserDefaults.standard.set(false, forKey: key)
+        guard await waitFor({ !leftTab.model.isBusy && !rightTab.model.isBusy }) else {
+            check("等待分屏目录刷新", false); return
+        }
+        var intent = rightTab.model.dropIntent(local: true)
+        intent.optionCopy = false
+        rightTab.model.dropFiles([moved], from: right, to: right, intent: intent)
+        let movedBack = await waitFor { finished(.move, from: moved, to: right) && !rightTab.model.isBusy }
+        check("分屏拖入同卷自动移动且成功不显示结果条", movedBack && rightTab.model.lastTransferOutcome == nil
+              && !fm.fileExists(atPath: moved.path) && (try? Data(contentsOf: incoming)) == moveBytes)
+        guard await waitFor({ !leftTab.model.isBusy }) else { check("等待目标栏刷新", false); return }
+        var copyIntent = leftTab.model.dropIntent(local: true)
+        copyIntent.optionCopy = true
+        leftTab.model.dropFiles([incoming], from: left, to: left, intent: copyIntent)
+        let duplicated = await waitFor { finished(.copy, from: incoming, to: left) && !leftTab.model.isBusy }
+        check("分屏按 Option 保留来源和副本", duplicated && leftTab.model.lastTransferOutcome == nil
+              && (try? Data(contentsOf: incoming)) == moveBytes && (try? Data(contentsOf: moved)) == moveBytes)
     }
 
 /// Exercise selection, preview, submission and results using actual window mouse events.

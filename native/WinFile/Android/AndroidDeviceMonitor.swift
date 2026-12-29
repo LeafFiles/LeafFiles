@@ -38,7 +38,11 @@ final class AndroidDeviceMonitor: @unchecked Sendable {
                 let done = stopped
                 lock.unlock()
                 if done { return }
-                do { observe(try presence()) } catch { onFailure(error.localizedDescription) }
+                // The queue block lives for the lifetime of the app. Drain the
+                // helper's Process, pipes and JSON objects before every wait.
+                autoreleasepool {
+                    do { observe(try presence()) } catch { onFailure(error.localizedDescription) }
+                }
                 _ = wake.wait(timeout: .now() + interval)
             }
         }

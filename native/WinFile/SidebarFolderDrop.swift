@@ -1,19 +1,35 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import Darwin
+
+/// Snapshot before async item providers finish. Never infer an internal drag
+/// from the URLs alone, since Finder can supply the very same paths.
+struct FileDropIntent: Equatable {
+    var otherPanes: [URL] = []
+    var optionCopy = false
+}
+
+extension BrowserModel {
+    func dropIntent(local: Bool) -> FileDropIntent {
+        guard local else { return FileDropIntent() }
+        let panes = tabManager?.splitTabs ?? []
+        let others = panes.contains { $0.model === self }
+            ? panes.compactMap { $0.model === self ? nil : $0.model.transferDirectory } : []
+        return FileDropIntent(otherPanes: others, optionCopy: NSEvent.modifierFlags.contains(.option))
+    }
+}
 
 /// Shared URL representation for drags from WinFile and other macOS file managers.
 enum SidebarFolderDrop {
     private static let localDragType = "local.leaffiles.internal-file-drag"
     private(set) static var currentDraggedURLs: [URL] = []
-    private static var draggedParent: URL?
-    private static var checkedDirectory: URL?
-    private static var checkedDirectoryMatches = false
     private struct FeedbackKey: Equatable {
         let current: URL
         let folder: URL?
         let localCount: Int?
         let canArrange: Bool
+        let intent: FileDropIntent
     }
     private static var cachedFeedback: (FeedbackKey, FileDropFeedback)?
 
@@ -32,8 +48,6 @@ enum SidebarFolderDrop {
 
     private static func rememberSource(_ url: URL) {
         currentDraggedURLs = [url]
-        draggedParent = url.deletingLastPathComponent().standardizedFileURL
-        checkedDirectory = nil
         cachedFeedback = nil
     }
 
@@ -61,32 +75,18 @@ enum SidebarFolderDrop {
         return result
     }
 
-    static func operation(for info: DropInfo, currentDirectory: URL?) -> DropOperation {
-        guard isLocal(info) else { return .copy }
-        return operationForLocalDrag(currentDirectory: currentDirectory)
-    }
-
-    static func operationForLocalDrag(currentDirectory: URL?) -> DropOperation {
-        guard let directory = currentDirectory, let parent = draggedParent else { return .copy }
-        if checkedDirectory != directory {
-            checkedDirectory = directory
-            checkedDirectoryMatches = parent == directory.standardizedFileURL
-                || FileItem.canonicalID(for: parent) == FileItem.canonicalID(for: directory)
-        }
-        return checkedDirectoryMatches ? .move : .copy
-    }
-
     static func isLocal(_ info: DropInfo) -> Bool {
         info.hasItemsConforming(to: [UTType(exportedAs: localDragType)]) ||
             info.itemProviders(for: [.fileURL]).contains { $0.registeredTypeIdentifiers.contains(localDragType) }
     }
 
-    static func feedback(current: URL, folder: URL?, localCount: Int?, canArrange: Bool = false) -> FileDropFeedback {
-        let key = FeedbackKey(current: current, folder: folder, localCount: localCount, canArrange: canArrange)
+    static func feedback(current: URL, folder: URL?, localCount: Int?, canArrange: Bool = false,
+                         intent: FileDropIntent = FileDropIntent()) -> FileDropFeedback {
+        let key = FeedbackKey(current: current, folder: folder, localCount: localCount, canArrange: canArrange, intent: intent)
         if let cachedFeedback, cachedFeedback.0 == key { return cachedFeedback.1 }
         let known = localCount == currentDraggedURLs.count && !currentDraggedURLs.isEmpty
         let feedback = FileDropFeedback(current: current, folder: folder, sources: known ? currentDraggedURLs : nil,
-                                        canArrange: canArrange)
+                                        canArrange: canArrange, intent: intent)
         cachedFeedback = (key, feedback)
         return feedback
     }
@@ -110,7 +110,6 @@ enum SidebarFolderDrop {
     }
 }
 
-/// A drag from the displayed directory moves into its child; other sources copy.
 enum FileDropPolicy {
     enum Action { case move, copy, ignore, mixed }
 
@@ -122,7 +121,8 @@ enum FileDropPolicy {
         return []
     }
 
-    static func action(for urls: [URL], currentDirectory: URL, destination: URL) -> Action {
+    static func action(for urls: [URL], currentDirectory: URL, destination: URL,
+                       intent: FileDropIntent = FileDropIntent()) -> Action {
         let sources = urls.filter(\.isFileURL)
         guard !sources.isEmpty, currentDirectory.isFileURL, destination.isFileURL else { return .ignore }
         func canonical(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
@@ -130,10 +130,22 @@ enum FileDropPolicy {
         let target = canonical(destination)
         if sources.contains(where: { canonical($0) == target }) { return .ignore }
         let localCount = sources.filter { canonical($0.deletingLastPathComponent()) == current }.count
-        if localCount == sources.count {
-            return target == current ? .ignore : .move
+        if localCount == sources.count && target == current { return .ignore }
+        if localCount > 0 && localCount < sources.count { return .mixed }
+        if intent.optionCopy { return .copy }
+        if localCount == 0 {
+            let parents = Set(intent.otherPanes.map(canonical))
+            guard !parents.isEmpty, sources.allSatisfy({ parents.contains(canonical($0.deletingLastPathComponent())) })
+                else { return .copy }
         }
-        return localCount == 0 ? .copy : .mixed
+        // Follow destination aliases, but move a symlink itself, not its target.
+        var volume = stat()
+        guard stat(destination.path, &volume) == 0 else { return .copy }
+        for source in sources {
+            var entry = stat()
+            guard lstat(source.path, &entry) == 0, entry.st_dev == volume.st_dev else { return .copy }
+        }
+        return .move
     }
 }
 
@@ -143,10 +155,11 @@ struct FileDropFeedback: Equatable {
     let destination: URL
     let kind: Kind
 
-    init(current: URL, folder: URL?, sources: [URL]?, canArrange: Bool = false) {
+    init(current: URL, folder: URL?, sources: [URL]?, canArrange: Bool = false,
+         intent: FileDropIntent = FileDropIntent()) {
         destination = folder ?? current
         guard let sources, !sources.isEmpty else { kind = .destination; return }
-        switch FileDropPolicy.action(for: sources, currentDirectory: current, destination: destination) {
+        switch FileDropPolicy.action(for: sources, currentDirectory: current, destination: destination, intent: intent) {
         case .move: kind = .move
         case .copy: kind = .copy
         case .mixed: kind = .mixed
@@ -384,14 +397,13 @@ struct FileFolderDrop: ViewModifier {
     let model: BrowserModel
     let directory: URL?
     @Binding var hover: FileListDropHover
-    @State private var isLocalMove = false
     @State private var isMoveDestination = false
     @State private var hoverID = UUID()
 
     @ViewBuilder func body(content: Content) -> some View {
         if item.isDirectory && !item.isBundle && item.url.isFileURL, let current = directory {
             content.onDrop(of: [.fileURL], delegate: FolderTargetDropDelegate(model: model, current: current,
-                destination: item.url, hoverID: hoverID, isLocalMove: $isLocalMove, isMoveDestination: $isMoveDestination, hover: $hover))
+                destination: item.url, hoverID: hoverID, isMoveDestination: $isMoveDestination, hover: $hover))
                 .background(hover.folder?.destination == item.url ? Color.accentColor.opacity(0.16) : .clear)
         } else { content }
     }
@@ -402,19 +414,19 @@ struct FolderTargetDropDelegate: DropDelegate {
     let current: URL
     let destination: URL
     let hoverID: UUID
-    @Binding var isLocalMove: Bool
     @Binding var isMoveDestination: Bool
     @Binding var hover: FileListDropHover
 
     func dropEntered(info: DropInfo) {
-        let operation = SidebarFolderDrop.operation(for: info, currentDirectory: current)
-        let moving: Bool
-        if case .move = operation { moving = true } else { moving = false }
-        if isLocalMove != moving { isLocalMove = moving }
-        let count = SidebarFolderDrop.isLocal(info) ? info.itemProviders(for: [.fileURL]).count : nil
-        let feedback = SidebarFolderDrop.feedback(current: current, folder: destination, localCount: count)
         hover.folderOwner = hoverID
-        hover.folder = feedback
+        updateFeedback(info)
+    }
+
+    private func updateFeedback(_ info: DropInfo) {
+        let count = SidebarFolderDrop.isLocal(info) ? info.itemProviders(for: [.fileURL]).count : nil
+        let feedback = SidebarFolderDrop.feedback(current: current, folder: destination, localCount: count,
+                                                  intent: model.dropIntent(local: count != nil))
+        if hover.folder != feedback { hover.folder = feedback }
         let show = feedback.kind == .move
         if isMoveDestination != show { isMoveDestination = show }
         DragMoveIndicator.shared.setVisible(show)
@@ -427,22 +439,22 @@ struct FolderTargetDropDelegate: DropDelegate {
             DragMoveIndicator.shared.setVisible(false)
         }
         if isMoveDestination { isMoveDestination = false }
-        if isLocalMove { isLocalMove = false }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
+        if hover.folderOwner == hoverID { updateFeedback(info) }
         if isMoveDestination { DragMoveIndicator.shared.updatePosition() }
-        return DropProposal(operation: isLocalMove ? .move : .copy)
+        return DropProposal(operation: isMoveDestination ? .move : .copy)
     }
     func performDrop(info: DropInfo) -> Bool {
         hover = FileListDropHover()
         DragPreviewGeometry.shared.restoreSourceIcon()
         if isMoveDestination { isMoveDestination = false }
-        if isLocalMove { isLocalMove = false }
         let providers = info.itemProviders(for: [.fileURL])
         guard !providers.isEmpty else { return false }
+        let intent = model.dropIntent(local: SidebarFolderDrop.isLocal(info))
         SidebarFolderDrop.load(providers) { urls, failed in
-            model.dropFiles(urls, from: current, to: destination, failed: failed)
+            model.dropFiles(urls, from: current, to: destination, failed: failed, intent: intent)
         }
         return true
     }
@@ -456,12 +468,15 @@ struct FileListDropDelegate: DropDelegate {
     func dropEntered(info: DropInfo) {
         guard let directory, directory.isFileURL else { return }
         let count = SidebarFolderDrop.isLocal(info) ? info.itemProviders(for: [.fileURL]).count : nil
-        hover.background = SidebarFolderDrop.feedback(current: directory, folder: nil, localCount: count)
+        let feedback = SidebarFolderDrop.feedback(current: directory, folder: nil, localCount: count,
+                                                  intent: model.dropIntent(local: count != nil))
+        if hover.background != feedback { hover.background = feedback }
     }
     func dropExited(info: DropInfo) { hover.background = nil }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: SidebarFolderDrop.operation(for: info, currentDirectory: directory))
+        dropEntered(info: info)
+        return DropProposal(operation: hover.background?.kind == .move ? .move : .copy)
     }
     func performDrop(info: DropInfo) -> Bool {
         hover = FileListDropHover()
@@ -475,8 +490,9 @@ struct FileListDropDelegate: DropDelegate {
             return false
         }
         DragPreviewGeometry.shared.restoreSourceIcon()
+        let intent = model.dropIntent(local: SidebarFolderDrop.isLocal(info))
         SidebarFolderDrop.load(providers) { urls, failed in
-            model.dropFiles(urls, from: directory, to: directory, failed: failed)
+            model.dropFiles(urls, from: directory, to: directory, failed: failed, intent: intent)
         }
         return true
     }

@@ -13,6 +13,7 @@ struct SettingsView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var iconPreferences = AppIconPreferences.shared
     @ObservedObject private var shelfPanel = FileShelfPanel.shared
+    @AppStorage("Layout.ShowSplitTransferBar") private var showSplitTransferBar = false
     @AppStorage("StartFolderPath") private var startFolderPath: String = ""
     @AppStorage("ShowHiddenFiles") private var showHidden: Bool = false
     @AppStorage(LeafButtonHelpPreference.key) private var showsHoverHelp = true
@@ -161,6 +162,11 @@ struct SettingsView: View {
                 settingsRow(L("settings.showHidden", "显示隐藏文件"), compact: compact) {
                     Toggle(L("settings.showHidden", "显示隐藏文件"), isOn: $showHidden).labelsHidden().toggleStyle(.switch)
                 }
+                settingsRow(L("split.transferBar", "显示分屏传输栏"),
+                            detail: L("split.dragHint", "分屏间拖放时，同卷移动，跨卷复制。按住 Option 可复制。"), compact: compact) {
+                    Toggle(L("split.transferBar", "显示分屏传输栏"), isOn: $showSplitTransferBar)
+                        .labelsHidden().toggleStyle(.switch)
+                }
                 settingsRow(L("settings.hoverHelp", "悬停文字提示"),
                             detail: L("settings.hoverHelp.detail", "指针停留时，显示按钮说明、完整路径等提示。"), compact: compact) {
                     Toggle(L("settings.hoverHelp", "悬停文字提示"), isOn: $showsHoverHelp)
@@ -213,12 +219,18 @@ struct SettingsView: View {
                 Text(L("shelf.title", "文件中转区")).font(.title3.weight(.semibold))
                     .padding(.bottom, 18)
                 Divider()
+                settingsRow(L("shelf.overlay", "显示中转区浮窗"),
+                            detail: L("shelf.overlay.hint", "关闭后隐藏刘海和侧边把手，仍可从侧栏使用文件中转区。"), compact: compact) {
+                    Toggle(L("shelf.overlay", "显示中转区浮窗"), isOn: $shelfPanel.overlayEnabled)
+                        .labelsHidden().toggleStyle(.switch).accessibilityIdentifier("shelf.overlay")
+                }
                 settingsRow(L("shelf.presentation", "中转区显示方式"), compact: compact) {
                     Picker(L("shelf.presentation", "中转区显示方式"), selection: $shelfPanel.presentation) {
                         ForEach(FileShelfPresentation.allCases) { Text($0.title).tag($0) }
                     }.labelsHidden().frame(width: 155)
                 }
-                if shelfPanel.presentation == .side {
+                .disabled(!shelfPanel.overlayEnabled)
+                if shelfPanel.overlayEnabled && shelfPanel.presentation == .side {
                     settingsRow(L("shelf.dock", "停靠位置"),
                                 detail: L("shelf.dock.hint", "拖动抽屉标题栏，松手后吸附到最近的屏幕侧边。"), compact: compact) {
                         Picker(L("shelf.dock", "停靠位置"), selection: $shelfPanel.edge) {
@@ -242,7 +254,7 @@ struct SettingsView: View {
                         Toggle(L("shelf.edge.title", "从屏幕边缘打开中转区"), isOn: $shelfPanel.sideHover)
                             .labelsHidden().toggleStyle(.switch)
                     }
-                } else {
+                } else if shelfPanel.overlayEnabled {
                     settingsRow(L("shelf.notch.hover", "悬停展开刘海中转站"),
                                 detail: L("shelf.notch.hint", "指针移入刘海即可展开，关闭后仍可单击。拖入文件时，看到提示后松手即可加入。无刘海的屏幕可使用顶部中转条。"), compact: compact) {
                         Toggle(L("shelf.notch.hover", "悬停展开刘海中转站"), isOn: $shelfPanel.notchHover)

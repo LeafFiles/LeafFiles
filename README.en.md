@@ -55,7 +55,19 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
-## What’s new in v3.0.7
+## What’s new in v3.0.8
+
+**Dragging between folder panes moves items on the same volume and copies them across volumes.** Hold Option (⌥) as you drop to keep the originals. Successful drops no longer show a result banner. Enable **Show split view transfer bar** in **Settings → General** to bring back the buttons.
+
+Turn off **Show File Shelf overlay** in **Settings → File Shelf** to hide the notch and side handle. You can still access your files from the sidebar.
+
+<img src="docs/screenshots/shelf-308-en.png" width="700" alt="File Shelf settings with Show File Shelf overlay switched off">
+
+This release also fixes a buildup of temporary objects during background Android device checks. [Full v3.0.8 release notes](docs/releases/v3.0.8.md#english)
+
+Thanks to [@YGAS](https://github.com/YGAS) for the [split view screenshot and suggestions #20](https://github.com/LeafFiles/LeafFiles/issues/20), [@tpxxn](https://github.com/tpxxn) for requesting a [File Shelf overlay switch #21](https://github.com/LeafFiles/LeafFiles/issues/21), and [@nailfaker](https://github.com/nailfaker) for sharing [heap samples and tracing the polling loop #22](https://github.com/LeafFiles/LeafFiles/issues/22).
+
+### v3.0.7
 
 Fixed an issue that made it difficult to rename a new folder right away. Press ⌘⇧N or choose **New Folder** from the toolbar or context menu. Type a name and press Return. The new folder stays selected, so you can press Return (the default) or F2 to rename it.
 
@@ -242,7 +254,7 @@ See the [v2.2.0 release notes](docs/releases/v2.2.0.md), [release QA record](doc
 
 ### Saved workspaces and folder comparison
 
-- Each pane shows its path. Select files in the active folder to see the item count, direction, and destination. **Copy** keeps the originals. **Move Files** moves them to the other folder. Conflicting names are kept as separate items. In a single pane, right-click the files and choose **Move To…**, then verify the folder in the picker. Use ⌘Z to undo a completed local move.
+- Each pane shows its path. Enable **Show split view transfer bar** in **Settings → General**, then select files in the active folder to see the item count, direction, and destination. **Copy** keeps the originals. **Move Files** moves them to the other folder. Conflicting names are kept as separate items. In a single pane, right-click the files and choose **Move To…**, then verify the folder in the picker. Use ⌘Z to undo a completed local move.
 - Open two folders in split view and choose **Save workspace** from the menu beside the grouped tabs. Open the saved pair from the sidebar to restore its folders, orientation, and focused pane. Right-click to rename or remove it. If a folder has moved or its drive is offline, you can reconnect that pane.
 - Choose **Compare panes** from the same menu. Filter by status or switch to **All items** to select ordinary files for byte-by-byte verification. Comparison supports local and directly attached drives. Symbolic links, nested mounts, and packages appear as skipped entries.
 - Check the source and destination, select missing files or empty folders, then choose **Preview copy**. Review the paths, count, and size before writing. Files retain their relative paths. If a destination appears after the preview, LeafFiles reports a conflict. Overlapping folders support read-only comparison.
@@ -324,7 +336,7 @@ The app bundles the official universal macOS console [7-Zip 26.04](https://www.7
 - **Empty-area context menu** — create folders or files, paste, sort, switch views, show hidden files, reveal in Finder and copy the current path
 - **Manageable sidebar** — categories and favorites can be moved or removed from the context menu, or managed in a checkbox panel with up/down ordering
 - **Add sidebar favorites directly** — right-click folders in Details or Icons view and choose **Add to Sidebar**, including multiple folders. Right-click empty space to add the current folder. Duplicates are skipped and your browsing location stays unchanged, with no system picker required. Only readable local folders are accepted; regular files, `.app` bundles, and Android paths are excluded. Favorites persist across launches; removing a shortcut leaves the folder intact. Home favorites and sidebar favorites are managed separately.
-- **Organize by dragging** — dragging an item from the current folder onto a subfolder moves it; dropping it on the current folder's empty area does not create a copy. Items dragged from other folders are copied. Use copy and paste to create a copy explicitly, and drag items from different sources separately.
+- **Organize by dragging** — Drag into a subfolder or between folder panes to move items on the same volume. LeafFiles copies across volumes or when the volume is unknown. Hold Option (⌥) as you drop to copy. Dropping on empty space in the original folder does not duplicate items. Drops from other folders outside LeafFiles are copied. Drag items from different sources separately.
 - **Status bar & inspector** — item count, total size of the selection, free disk space; the inspector shows details for a single file
 
 ### Software cleanup (new in v1.3.0)

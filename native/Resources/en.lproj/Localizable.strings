@@ -1488,6 +1488,10 @@
 "shelf.title" = "File Shelf";
 "shelf.count" = "File Shelf (%d)";
 "shelf.add" = "Add to File Shelf";
+"split.transferBar" = "Show split view transfer bar";
+"split.dragHint" = "Drag between panes to move on the same volume or copy across volumes. Hold Option to copy.";
+"shelf.overlay" = "Show File Shelf overlay";
+"shelf.overlay.hint" = "Turn off to hide both the notch and the side handle. File Shelf remains available in the sidebar.";
 "shelf.presentation" = "File Shelf Appearance";
 "shelf.settings" = "File Shelf Settings…";
 "shelf.manage" = "Manage File Shelf";

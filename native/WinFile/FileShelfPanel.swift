@@ -8,6 +8,14 @@ import UniformTypeIdentifiers
 final class FileShelfPanel: ObservableObject {
     static let shared = FileShelfPanel()
     private static let presentationKey = "FileShelf.Presentation"
+    private static let overlayKey = "FileShelf.OverlayEnabled"
+    @Published var overlayEnabled = UserDefaults.standard.object(forKey: overlayKey) as? Bool ?? true {
+        didSet {
+            guard overlayEnabled != oldValue else { return }
+            UserDefaults.standard.set(overlayEnabled, forKey: Self.overlayKey)
+            start()
+        }
+    }
     private static let legacyEdgeKey = "FileShelf.ScreenEdge"
     private static let edgeKey = "FileShelf.DockEdge"
     private static let sideHoverKey = "FileShelf.SideHover"
@@ -80,6 +88,16 @@ final class FileShelfPanel: ObservableObject {
     private var dockDisplay = UserDefaults.standard.string(forKey: displayKey)
 
     func start() {
+        timer?.invalidate()
+        timer = nil
+        guard overlayEnabled else {
+            spaceSubscription = nil
+            hide()
+            hideDropFeedback()
+            sideHandle?.orderOut(nil)
+            notchHandle?.orderOut(nil)
+            return
+        }
         if spaceSubscription == nil {
             spaceSubscription = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
                 .receive(on: RunLoop.main)
@@ -93,8 +111,6 @@ final class FileShelfPanel: ObservableObject {
                     self.shownAtEdge = true
                 }
         }
-        timer?.invalidate()
-        timer = nil
         edgeEntered = nil
         shownAtEdge = false
         updateHandles()
@@ -106,6 +122,9 @@ final class FileShelfPanel: ObservableObject {
     }
 
     func toggle(_ requested: FileShelfPresentation? = nil) {
+        // Explicitly choosing a presentation from the menu re-enables it.
+        if requested != nil && !overlayEnabled { overlayEnabled = true }
+        guard overlayEnabled else { return }
         if let requested, requested != presentation { presentation = requested }
         let shape = presentation
         let visible = shape == .notch ? notchPanel?.isVisible : sidePanel?.isVisible
@@ -249,7 +268,7 @@ final class FileShelfPanel: ObservableObject {
     }
 
     private func updateSideHandle(on screen: NSScreen?) {
-        guard presentation == .side, !hasOpenShelf, NSApp.modalWindow == nil, let screen else {
+        guard overlayEnabled, presentation == .side, !hasOpenShelf, NSApp.modalWindow == nil, let screen else {
             sideHandle?.orderOut(nil)
             return
         }
@@ -341,7 +360,7 @@ final class FileShelfPanel: ObservableObject {
     }
 
     private func updateNotchHandle(on screen: NSScreen?) {
-        guard presentation == .notch, NSApp.modalWindow == nil, let screen else {
+        guard overlayEnabled, presentation == .notch, NSApp.modalWindow == nil, let screen else {
             notchHandle?.orderOut(nil)
             return
         }
@@ -432,6 +451,7 @@ final class FileShelfPanel: ObservableObject {
 
     private func showDropFeedback(_ message: String, symbol: String, dismissAfter: TimeInterval? = nil) {
         hideDropFeedback()
+        guard overlayEnabled else { return }
         let size = CGSize(width: 318, height: 36)
         let frame: CGRect
         switch presentation {
@@ -496,6 +516,7 @@ final class FileShelfPanel: ObservableObject {
     }
 
     private func show(_ shape: FileShelfPresentation, on screen: NSScreen?, focus: Bool) {
+        guard overlayEnabled else { return }
         hide()
         sideHandle?.orderOut(nil)
         if shape == .side || notchHandle?.level == .floating { notchHandle?.orderOut(nil) }
