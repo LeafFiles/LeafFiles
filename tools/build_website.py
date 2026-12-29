@@ -47,6 +47,8 @@ class LocalizedPage(HTMLParser):
                     if tag == "html" and key == "lang":
                         value = "en"
                     if key in {"href", "src", "data-image"} and value.startswith("./"):
+                        if value == "./assets/shelf-308.png":
+                            value = "./assets/shelf-308-en.png"
                         value = "../" + value[2:]
                     if key == "href" and attributes.get("rel") == "canonical":
                         value = SITE_URL + "en/"
@@ -147,7 +149,7 @@ def build():
     for name in ("main-window.png", "interface-refresh.jpg", "storage-cleanup.jpg", "software-cleanup.jpg", "wechat-cleanup.jpg", "android-files.png", "android-video-memory.png", "archive-extraction.png", "archive-preview.jpg", "archive-preview-201.jpg", "archive-default-open-202.png", "folder-picker.png", "extraction-new-folder.jpg", "interface-220.jpg", "home-quick-access-220.jpg",
                  "qq-received-290.png", "archive-grid-290.png", "file-shelf-management.png", "style-preview-search.png", "view-cards.png",
                  "home-300.png", "split-300.png", "sidebar-drop-300.png", "cards-300.png", "toolbar-305.png", "tags-306.png",
-                 "rename-307.png"):
+                 "rename-307.png", "shelf-308.png", "shelf-308-en.png"):
         shutil.copy2(SOURCE / "assets" / name, OUTPUT / "assets" / name)
     shutil.copy2(SOURCE / "assets/app-icon.png", OUTPUT / "assets/app-icon.png")
     def substitute(text):

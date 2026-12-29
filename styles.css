@@ -549,15 +549,16 @@ h2 {
   border-radius: 10px;
 }
 .toolbar-preview img { display: block; width: 100%; height: auto; }
-.naming-guide {
+.release-guide {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 46%);
   align-items: center;
   gap: 32px;
   margin-bottom: 14px;
 }
-.naming-guide p + p { margin-top: 8px; }
-.naming-guide .toolbar-preview { max-width: 400px; }
+.release-guide p + p { margin-top: 8px; }
+.previous-release .toolbar-preview { max-width: 778px; }
+.release-guide p + h3 { margin-top: 18px; }
 .previous-release { margin-top: 14px; border-top: 1px solid var(--line); }
 .previous-release summary { padding: 14px 0 4px; font-size: 14px; color: var(--green); cursor: pointer; }
 .previous-release summary::before {
@@ -572,7 +573,7 @@ h2 {
 }
 .previous-release[open] summary::before { transform: rotate(45deg); }
 @media (max-width: 900px) {
-  .naming-guide { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0; }
+  .release-guide { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0; }
 }
 .maintenance-note .maintenance-progress {
   margin-top: 12px;
