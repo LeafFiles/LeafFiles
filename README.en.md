@@ -55,6 +55,13 @@ LeafFiles brings these tasks together in a native macOS interface, with file sca
 
 LeafFiles focuses on browsing, organizing and managing files. Maintenance priorities include interface improvements, performance and bug fixes. [Report an issue](https://github.com/LeafFiles/LeafFiles/issues)
 
+## Unreleased changes on main
+
+- Press Return or F2 to rename a selected file in place. Only the filename stem is selected. If you select the entire name and type a new one without an extension, LeafFiles preserves the original extension.
+- When dragging to move an item to a folder that already contains its name, choose Keep Both, Stop, or Replace. Replace moves the existing item to the Trash.
+
+Thanks to [@YGAS](https://github.com/YGAS) for reporting the lost extension and suggesting both improvements in [#23](https://github.com/LeafFiles/LeafFiles/issues/23).
+
 ## What’s new in v3.0.8
 
 **Dragging between folder panes moves items on the same volume and copies them across volumes.** Hold Option (⌥) as you drop to keep the originals. Successful drops no longer show a result banner. Enable **Show split view transfer bar** in **Settings → General** to bring back the buttons.
@@ -371,7 +378,7 @@ Use the top-left sidebar button to hide or show the entire left menu; expanding 
 
 ### Tabs, search and file organization
 
-- In the file list, press Return or F2 to rename a single selected item, or ⌘O or ⌘↓ to open. To make Return open items, go to Settings → Keyboard Shortcuts. Use ⌘A to select files, Delete or ⌘Delete to move them to Trash after confirmation, Space to preview, and ⌘C / ⌘V to copy and paste. To move local files or folders, copy them, open the destination and press ⌥⌘V. Text fields retain their editing shortcuts; Android deletion still requires permanent-deletion confirmation.
+- In the file list, press Return or F2 to rename a selected item in place. Only the name before the extension is selected. Typing a new name without an extension after selecting all also preserves the extension. Press Return to confirm, Esc to cancel, or ⌘O or ⌘↓ to open a selected item outside the editor. To make Return open items, go to Settings → Keyboard Shortcuts. Use ⌘A to select files, Delete or ⌘Delete to move them to Trash after confirmation, Space to preview, and ⌘C / ⌘V to copy and paste. To move local files or folders, copy them, open the destination and press ⌥⌘V. Text fields retain their editing shortcuts; Android deletion still requires permanent-deletion confirmation.
 - In icon view, drag a local item to empty space to arrange it freely. Positions are saved per folder in LeafFiles; use the background menu to reset them. Dropping onto a subfolder still moves files, and list view keeps its normal sort order.
 - Sidebar and inspector visibility are remembered. Cut files and folders show a scissors badge until the clipboard changes or the move completes.
 - The tab dropdown handles overflow while keeping the active tab visible. Pin tabs through their context menu or the dropdown. Reopen up to 20 recently closed tabs during the current run with the menu or `⌘⇧T`.
@@ -403,7 +410,8 @@ Right-click a sidebar category and choose Scan Settings to configure locations a
 - Categories include visible mounted volumes, with a separate scan allowance per root. External volume results appear as they are found, and mounting or ejecting a volume refreshes the scan. Favorites start empty for new users; existing favorites are kept.
 - Searches can be cancelled. Refresh preserves the query, category, and ordering. Folder entry changes trigger automatic refresh.
 - A shared file clipboard works across tabs and accepts files copied in Finder. A system clipboard change invalidates an old cut.
-- Local copy/move tasks show progress, cancellation, and per-item outcomes. Cancellation takes effect after the current native file operation completes. Uncommitted copy staging is removed; completed items are retained. Name conflicts keep both items.
+- Local copy/move tasks show progress, cancellation, and per-item outcomes. Cancellation takes effect after the current native file operation completes. Uncommitted copy staging is removed; completed items are retained.
+- When dragging to move an item with a conflicting name, choose Keep Both, Stop, or Replace. Replace moves the existing item and its contents to the Trash. Command-Z undoes the move. Restore the original item from the Trash separately. Copies and other moves still keep both items by default.
 - Command-Z undoes up to 30 rename/move operations from the current app session. Undo refuses to overwrite existing or replaced files and supports retry. Trash cleanup and permanent Android deletion are excluded.
 - With no fixed startup folder, LeafFiles restores tabs, the active folder, sort order, and view. It also restores split groups, pane order, orientation, colors, divider positions, and the active pane. Up to 30 tabs are saved, with priority given to the active split group. A configured startup folder takes precedence. Missing paths fall back to Home.
 - Folder sizes count logical bytes of ordinary files, including hidden contents, without following symlinks. Totals are marked partial if the initial 200,000-entry budget is reached, cancelled, or locations cannot be read. The budget can be expanded.

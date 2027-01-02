@@ -262,7 +262,7 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .winFileBeginRename)) { notification in
             guard (notification.object as? TabManager ?? BrowserWindowCommands.shared.manager) === tabManager else { return }
             if model.selectedCount > 1, !model.isAndroidPath { dialog = .batchRename(model.selectedItems) }
-            else if let item = model.selectedItems.first { dialog = .rename(item) }
+            else if let item = model.selectedItems.first, !InlineRenameHost.begin(item, in: model) { dialog = .rename(item) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .winFileOpenFolder)) { notification in
             guard (notification.object as? TabManager ?? BrowserWindowCommands.shared.manager) === tabManager else { return }

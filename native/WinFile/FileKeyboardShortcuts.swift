@@ -116,4 +116,5 @@ struct FileKeyboardShortcuts: NSViewRepresentable {
 extension Notification.Name {
     static let winFileDeleteSelection = Notification.Name("WinFileDeleteSelection")
     static let winFileBeginRename = Notification.Name("WinFileBeginRename")
+    static let winFileNewFolder = Notification.Name("WinFileNewFolder")
 }

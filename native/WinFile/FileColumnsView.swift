@@ -79,6 +79,7 @@ struct FileColumnsView: View {
                 if !model.isBusy {
                     ForEach(model.displayedItems) { item in
                         ColumnFileRow(item: item, isCut: cutIDs.contains(item.id))
+                            .overlay { RenameAnchor(model: model, item: item).padding(.leading, 24) }
                             .modifier(FileFolderDrop(item: item, model: model, directory: directory, hover: $dropHover))
                             .tag(item.id)
                             .listRowSeparator(.hidden)

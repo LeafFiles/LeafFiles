@@ -2419,13 +2419,31 @@ final class BrowserModel: ObservableObject {
         let files = urls.filter(\.isFileURL)
         switch FileDropPolicy.action(for: files, currentDirectory: current, destination: destination, intent: intent) {
         case .move:
-            startFileTransfer(files, to: destination, mode: .move, quietSuccess: !intent.otherPanes.isEmpty)
+            startFileTransfer(files, to: destination, mode: .move, quietSuccess: !intent.otherPanes.isEmpty,
+                              resolveMoveConflict: { target in
+                // LocalTransferCenter runs transfers serially on a detached worker.
+                DispatchQueue.main.sync { Self.confirmMoveConflict(at: target) }
+            })
         case .copy:
             startFileTransfer(files, to: destination, mode: .copy, quietSuccess: !intent.otherPanes.isEmpty)
         case .mixed:
             statusMessage = L("operation.dropMixedSources", "请分别拖放当前目录和其他目录的文件。")
         case .ignore:
             break
+        }
+    }
+
+    private static func confirmMoveConflict(at target: URL) -> FileTransferService.MoveConflictChoice {
+        let alert = NSAlert()
+        alert.messageText = L("drop.conflict.title", "目标位置已存在“%@”。", target.lastPathComponent)
+        alert.informativeText = L("drop.conflict.detail", "替换会将“%@”中的原项目和它包含的所有内容移到废纸篓。", target.deletingLastPathComponent().path)
+        alert.addButton(withTitle: L("drop.conflict.keepBoth", "保留两者"))
+        alert.addButton(withTitle: L("drop.conflict.stop", "停止")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L("drop.conflict.replace", "替换")).hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .keepBoth
+        case .alertThirdButtonReturn: return .replace
+        default: return .stop
         }
     }
 
@@ -2436,9 +2454,11 @@ final class BrowserModel: ObservableObject {
     }
 
     private func startFileTransfer(_ urls: [URL], to directory: URL, mode: FSEngine.TransferMode,
-                                   clipboardGeneration: Int? = nil, quietSuccess: Bool = false) {
+                                   clipboardGeneration: Int? = nil, quietSuccess: Bool = false,
+                                   resolveMoveConflict: FileTransferService.MoveConflictResolver? = nil) {
         guard canMutateFiles, !urls.isEmpty else { return }
-        let request = LocalFileTransfer(urls: urls, destination: directory, mode: mode, clipboardGeneration: clipboardGeneration)
+        let request = LocalFileTransfer(urls: urls, destination: directory, mode: mode,
+                                        clipboardGeneration: clipboardGeneration, resolveMoveConflict: resolveMoveConflict)
         observeTransfer(.files(request), quietSuccess: quietSuccess)
     }
 
@@ -2581,6 +2601,7 @@ final class BrowserModel: ObservableObject {
 
     func rename(_ item: FileItem, to newName: String) throws {
         guard canMutateFiles else { throw FSError.operationInProgress }
+        let newName = try item.renameTarget(newName)
         // 安卓条目走 MTP 重命名
         if AndroidURL.isAndroid(item.url),
            let entry = androidEntries.first(where: { $0.path == item.url.path }) {

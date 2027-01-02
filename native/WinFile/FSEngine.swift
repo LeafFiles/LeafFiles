@@ -676,16 +676,15 @@ final class FSEngine: ObservableObject {
 
     /// 生成不冲突的目标文件名（"名称 2.ext"）
     nonisolated static func uniqueURL(in directory: URL, name: String, isDirectory: Bool) -> URL {
-        let fm = FileManager.default
         var candidate = directory.appendingPathComponent(name)
-        guard fm.fileExists(atPath: candidate.path) else { return candidate }
+        guard ComparisonStamp(at: candidate) != nil else { return candidate }
         let ext = isDirectory ? "" : (candidate.pathExtension.isEmpty ? "" : "." + candidate.pathExtension)
         let stem = ext.isEmpty ? name : String(name.dropLast(ext.count))
         var index = 2
         repeat {
             candidate = directory.appendingPathComponent("\(stem) \(index)\(ext)")
             index += 1
-        } while fm.fileExists(atPath: candidate.path)
+        } while ComparisonStamp(at: candidate) != nil
         return candidate
     }
 

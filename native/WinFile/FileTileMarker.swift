@@ -105,6 +105,7 @@ final class DragPreviewGeometry {
             self.pendingDocument = nil
             guard let window = event.window, let root = window.contentView,
                   let hit = root.hitTest(root.convert(event.locationInWindow, from: nil)),
+                  !(hit is NSTextField), !(hit is NSTextView),
                   let document = hit.enclosingScrollView?.documentView,
                   let marker = EmptyAreaContextMenu.InstallerView.tileMarker(at: event.locationInWindow, in: document),
                   let item = marker.item, item.url.isFileURL else { return event }

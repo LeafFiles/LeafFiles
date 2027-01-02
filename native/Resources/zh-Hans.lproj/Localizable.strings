@@ -162,6 +162,11 @@
 
 /* 对话框 */
 "dialog.rename.title" = "重命名";
+"drop.conflict.title" = "目标位置已存在“%@”。";
+"drop.conflict.detail" = "替换会将“%@”中的原项目和它包含的所有内容移到废纸篓。";
+"drop.conflict.keepBoth" = "保留两者";
+"drop.conflict.stop" = "停止";
+"drop.conflict.replace" = "替换";
 "dialog.rename.hint" = "只修改名称即可，扩展名会保留。";
 "dialog.newFolder.title" = "新建文件夹";
 "dialog.newFile.title" = "新建文本文档";

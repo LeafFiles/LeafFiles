@@ -83,6 +83,51 @@ enum FileDeletionService {
 /// Copies metadata and data through macOS copyfile into private destination staging.
 /// The callback reports actual copied bytes and can interrupt the current data stream.
 enum FileTransferService {
+    enum MoveConflictChoice { case keepBoth, stop, replace }
+    typealias MoveConflictResolver = (URL) -> MoveConflictChoice
+
+    private static func trashItem(_ url: URL) throws -> URL? {
+        var result: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+        return result as URL?
+    }
+
+    /// A drag can wait in the queue or in the prompt. Check the actual entries
+    /// (including dangling symlinks) at execution time and again after approval.
+    static func move(_ item: FileItem, to directory: URL, token: ScanCancellation,
+                     resolve: MoveConflictResolver?, trash: (URL) throws -> URL? = trashItem) throws -> URL? {
+        var target = directory.appendingPathComponent(item.name)
+        if let existing = ComparisonStamp(at: target) {
+            guard let source = ComparisonStamp(at: item.url) else { throw FSError.notFound(item.url) }
+            let choice = resolve?(target) ?? .keepBoth
+            guard !token.isCancelled, choice != .stop else { return nil }
+            guard ComparisonStamp(at: item.url) == source else { throw FSError.notFound(item.url) }
+            if choice == .replace {
+                guard ComparisonStamp(at: target) == existing, !source.sameObject(existing) else {
+                    throw FSError.nameExists(item.name)
+                }
+                if existing.kind == S_IFDIR {
+                    let parent = item.url.deletingLastPathComponent().resolvingSymlinksInPath()
+                    var relationship: FileManager.URLRelationship = .other
+                    try FileManager.default.getRelationship(&relationship, ofDirectoryAt: target, toItemAt: parent)
+                    guard relationship == .other else { throw FSError.recursiveTransfer(item.name) }
+                }
+                let trashed = try trash(target)
+                do {
+                    try FSEngine.moveWithoutReplacing(from: item.url, to: target)
+                } catch {
+                    // Never overwrite a new arrival. If rollback is blocked the old item stays in Trash.
+                    if let trashed { try? FSEngine.moveWithoutReplacing(from: trashed, to: target) }
+                    throw error
+                }
+                return target
+            }
+            target = FSEngine.uniqueURL(in: directory, name: item.name, isDirectory: item.isDirectory)
+        }
+        try FSEngine.moveWithoutReplacing(from: item.url, to: target)
+        return target
+    }
+
     private enum TransferError: LocalizedError {
         case uuRemoteMove
         var errorDescription: String? {
@@ -154,6 +199,7 @@ enum FileTransferService {
     static func transfer(_ items: [FileItem], to directory: URL, mode: FSEngine.TransferMode,
                          token: ScanCancellation, uuClipboardDirectory: URL = uuRemoteClipboardDirectory,
                          shelfDestination: WorkflowDirectory? = nil,
+                         resolveMoveConflict: MoveConflictResolver? = nil,
                          checkSource: (FileItem) -> Bool = { _ in true },
                          onProgress: @escaping (FileTransferProgress) -> Void) -> FileTransferOutcome {
         var outcome = FileTransferOutcome(destination: directory, isMoving: mode == .move)
@@ -217,8 +263,10 @@ enum FileTransferService {
                     try fm.moveItem(at: temporary, to: target)
                     outcome.completed.append(target)
                 } else {
-                    let target = FSEngine.uniqueURL(in: directory, name: item.name, isDirectory: item.isDirectory)
-                    try fm.moveItem(at: item.url, to: target)
+                    guard let target = try move(item, to: directory, token: token, resolve: resolveMoveConflict) else {
+                        outcome.cancelled = true
+                        break
+                    }
                     if let record = FileMoveRecord(original: item.url, current: target) { outcome.moves.append(record) }
                     outcome.completed.append(target)
                 }

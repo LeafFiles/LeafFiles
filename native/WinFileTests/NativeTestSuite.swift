@@ -3384,6 +3384,53 @@ enum NativeTestSuite {
     }
 
     @MainActor
+    private static func testDragConflicts(_ source: URL, _ destination: URL) throws {
+        let fm = FileManager.default
+        let first = source.appendingPathComponent("before.txt")
+        let file = source.appendingPathComponent("report.txt")
+        let last = source.appendingPathComponent("after.txt")
+        let existing = destination.appendingPathComponent("report.txt")
+        let old = Data("old".utf8), new = Data("incoming".utf8)
+        for url in [first, file, last] { try new.write(to: url) }
+        try old.write(to: existing)
+        let stopped = LocalFileTransfer(urls: [first, file, last], destination: destination, mode: .move,
+                                        resolveMoveConflict: { _ in .stop }).run(token: ScanCancellation()) { _ in }
+        check("停止同名移动保留已完成结果，当前和后续项目可重试", stopped.cancelled && stopped.completed.count == 1
+              && stopped.retryURLs == [file, last] && (try? Data(contentsOf: existing)) == old
+              && fm.fileExists(atPath: file.path) && fm.fileExists(atPath: last.path))
+        let stale = FileTransferService.transfer([item(file)], to: destination, mode: .move, token: ScanCancellation(),
+            resolveMoveConflict: { url in
+                try? Data("changed".utf8).write(to: url, options: .atomic)
+                return .replace
+            }) { _ in }
+        check("确认期间目标被修改时拒绝替换", stale.failures.count == 1 && fm.fileExists(atPath: file.path)
+              && (try? Data(contentsOf: existing)) == Data("changed".utf8))
+        let kept = FileTransferService.transfer([item(file)], to: destination, mode: .move,
+            token: ScanCancellation(), resolveMoveConflict: { _ in .keepBoth }) { _ in }
+        check("保留两者时为新文件编号，保留原文件和移动记录", kept.moves.count == 1
+              && kept.completed.first?.lastPathComponent == "report 2.txt"
+              && (try? Data(contentsOf: destination.appendingPathComponent("report 2.txt"))) == new
+              && (try? Data(contentsOf: existing)) == Data("changed".utf8))
+        try new.write(to: file)
+        let backup = source.appendingPathComponent("MockTrash")
+        let replaced = try FileTransferService.move(item(file), to: destination, token: ScanCancellation(),
+            resolve: { _ in .replace }, trash: { url in
+                try fm.moveItem(at: url, to: backup)
+                return backup
+            })
+        check("替换将原项目移出后按原名移动", replaced == existing && !fm.fileExists(atPath: file.path)
+              && (try? Data(contentsOf: existing)) == new && (try? Data(contentsOf: backup)) == Data("changed".utf8))
+        try old.write(to: file)
+        let failed = try? FileTransferService.move(item(file), to: destination, token: ScanCancellation(),
+            resolve: { _ in .replace }, trash: { url in
+                try fm.moveItem(at: url, to: destination.appendingPathComponent("rollback"))
+                try fm.removeItem(at: file)
+                return destination.appendingPathComponent("rollback")
+            })
+        check("替换中移动失败会恢复原文件", failed == nil && (try? Data(contentsOf: existing)) == new)
+    }
+
+    @MainActor
     private static func testExperienceImprovements(_ sandbox: URL) throws {
         print("\n[扫描体验、任务、恢复与撤销]")
         try testTransferDestinations(sandbox)
@@ -3598,6 +3645,7 @@ enum NativeTestSuite {
         check("混合来源拖放不会误用同一种操作", FileDropPolicy.action(for: [dragFolder, externalFile], currentDirectory: source, destination: dragTarget) == .mixed)
         let dragMove = FileTransferService.transfer([item(dragFolder)], to: dragTarget, mode: .move, token: ScanCancellation()) { _ in }
         check("拖放移动目录保留内容且不保留源目录", dragMove.moves.count == 1 && !fm.fileExists(atPath: dragFolder.path) && (try? Data(contentsOf: dragTarget.appendingPathComponent("DragFolder/inside.txt"))) == Data("nested".utf8))
+        try testDragConflicts(source, dragTarget)
         let dragCopy = FileTransferService.transfer([item(externalFile)], to: dragTarget, mode: .copy, token: ScanCancellation()) { _ in }
         check("其他目录拖入复制后源文件仍存在", dragCopy.failures.isEmpty && fm.fileExists(atPath: externalFile.path) && (try? Data(contentsOf: dragTarget.appendingPathComponent("external.txt"))) == Data("external".utf8))
         func spinUntil(_ finished: () -> Bool) {
@@ -4593,6 +4641,15 @@ enum NativeTestSuite {
         let file = try FSEngine.createTextFile(in: sandbox, named: "笔记.txt", contents: "内容A")
         check("创建文件并写入内容", (try? String(contentsOf: file, encoding: .utf8)) == "内容A")
 
+        check("重命名只填主体保留扩展名", try item(file).renameTarget(" 新笔记 ") == "新笔记.txt")
+        check("显式修改扩展名不会重复追加", try item(file).renameTarget("新笔记.md") == "新笔记.md")
+        check("重命名仍拒绝特殊名称", (try? item(file).renameTarget("..")) == nil)
+        let dottedFolder = try FSEngine.createFolder(in: sandbox, named: "项目.v2")
+        check("带点的目录选中整个名称且不补扩展名", try item(dottedFolder).renameTarget("新项目") == "新项目"
+              && item(dottedFolder).renameSelection.length == "项目.v2".utf16.count)
+        let hidden = sandbox.appendingPathComponent(".env")
+        try Data().write(to: hidden)
+        check("点文件重命名不误加后缀", try item(hidden).renameTarget("config") == "config")
         let renamed = try FSEngine.rename(item(file), to: "笔记-改.txt")
         check("重命名成功", fm.fileExists(atPath: renamed.path))
         do {

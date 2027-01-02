@@ -107,8 +107,13 @@ enum TabSmokeTest {
         await pump(0.25)
         let original = directory.appendingPathComponent("新建测试", isDirectory: true)
         let renamed = directory.appendingPathComponent("重新命名 01", isDirectory: true)
-        func replaceSheetName(_ name: String) async -> Bool {
-            guard let editor = window.attachedSheet?.firstResponder as? NSTextView else { return false }
+        var inlineEditor: NSTextView? {
+            guard window.attachedSheet == nil, let editor = window.firstResponder as? NSTextView,
+                  editor.isFieldEditor else { return nil }
+            return editor
+        }
+        func replaceName(_ name: String) async -> Bool {
+            guard let editor = (window.attachedSheet ?? window).firstResponder as? NSTextView else { return false }
             editor.selectAll(nil)
             editor.insertText(name, replacementRange: editor.selectedRange())
             await pump(0.1)
@@ -124,28 +129,28 @@ enum TabSmokeTest {
         }
         check("⌘⇧N 先显示命名框，不直接创建默认文件夹", window.attachedSheet != nil && model.displayedItems.count == 2)
         if window.attachedSheet != nil {
-            let typed = await replaceSheetName(original.lastPathComponent)
+            let typed = await replaceName(original.lastPathComponent)
             check("输入自定义名称后创建文件夹", typed && fm.fileExists(atPath: original.path))
         }
         check("新建后选中新文件夹而非原选项", model.selectedIDs == [FileItem.canonicalID(for: original)])
         if model.selectedIDs == [FileItem.canonicalID(for: original)] {
             await press(36, characters: "\r")
-            let conflict = await replaceSheetName(folder.lastPathComponent)
-            check("重名时保留输入框供修改", conflict && window.attachedSheet != nil && fm.fileExists(atPath: original.path))
-            let typed = await replaceSheetName(renamed.lastPathComponent)
+            let conflict = await replaceName(folder.lastPathComponent)
+            check("重名时保留输入框供修改", conflict && inlineEditor != nil && fm.fileExists(atPath: original.path))
+            let typed = await replaceName(renamed.lastPathComponent)
             check("新建后按回车改名并保留选择", typed && fm.fileExists(atPath: renamed.path)
                   && !fm.fileExists(atPath: original.path) && model.selectedIDs == [FileItem.canonicalID(for: renamed)])
         }
-        if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+        if inlineEditor != nil { await press(53, characters: "\u{1b}") }
         guard await selectFolderFixture() else { return false }
         await press(36, characters: "\r")
         let incoming = directory.appendingPathComponent("外部新建", isDirectory: true)
         try? fm.createDirectory(at: incoming, withIntermediateDirectories: false)
         let incomingID = FileItem.canonicalID(for: incoming)
         await pump(1.2)
-        check("输入名称期间延后目录监听刷新", window.attachedSheet != nil && model.canMutateFiles
+        check("输入名称期间延后目录监听刷新", inlineEditor != nil && model.canMutateFiles
               && fm.fileExists(atPath: incoming.path) && !model.displayedItems.contains { $0.id == incomingID })
-        if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+        if inlineEditor != nil { await press(53, characters: "\u{1b}") }
         for _ in 0..<30 {
             if model.displayedItems.contains(where: { $0.id == incomingID }) { break }
             await pump(0.1)
@@ -156,10 +161,23 @@ enum TabSmokeTest {
             await pump(0.25)
             guard await selectFolderFixture() else { return false }
             await press(36, characters: "\r")
-            check("\(layout.rawValue) 回车打开重命名对话框", window.attachedSheet != nil && isShowing(directory))
-            if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+            check("\(layout.rawValue) 回车在文件名处编辑", inlineEditor != nil && isShowing(directory))
+            if inlineEditor != nil { await press(53, characters: "\u{1b}") }
             await pump(0.3)
         }
+
+        model.layout = .details
+        let report = directory.appendingPathComponent("报告📄.v1.txt")
+        try? Data("hello".utf8).write(to: report)
+        model.reload()
+        await pump(0.5)
+        model.selectedIDs = [FileItem.canonicalID(for: report)]
+        await press(36, characters: "\r")
+        check("原位编辑仅选中文件名主体", inlineEditor?.selectedRange() == NSRange(location: 0, length: "报告📄.v1".utf16.count))
+        let replaced = await replaceName("新报告")
+        check("全选输入新名称保留扩展名", replaced && fm.fileExists(atPath: directory.appendingPathComponent("新报告.txt").path)
+              && !fm.fileExists(atPath: report.path))
+        if inlineEditor != nil { await press(53, characters: "\u{1b}") }
 
         func clickColumnRow(_ url: URL) async -> Bool {
             let id = FileItem.canonicalID(for: url)
@@ -227,6 +245,7 @@ enum TabSmokeTest {
             return false
         }
 
+        guard await selectFolderFixture() else { return false }
         model.layout = .columns
         await pump(0.4)
         let src = folder.appendingPathComponent("src", isDirectory: true)
@@ -279,8 +298,8 @@ enum TabSmokeTest {
         check("改为打开后，小键盘 Enter 可以打开文件夹", isShowing(folder))
         guard await selectFolderFixture() else { return false }
         await press(120, characters: "\u{f705}", modifiers: .function)
-        check("回车设为打开时，F2 可以重命名", window.attachedSheet != nil && isShowing(directory))
-        if window.attachedSheet != nil { await press(53, characters: "\u{1b}") }
+        check("回车设为打开时，F2 可以重命名", inlineEditor != nil && isShowing(directory))
+        if inlineEditor != nil { await press(53, characters: "\u{1b}") }
         // Use the actual browser window and sheet responder chain.
         let documentRoot = directory.resolvingSymlinksInPath().appendingPathComponent("Documents", isDirectory: true)
         var groups: [URL] = []
@@ -492,6 +511,34 @@ enum TabSmokeTest {
         let duplicated = await waitFor { finished(.copy, from: incoming, to: left) && !leftTab.model.isBusy }
         check("分屏按 Option 保留来源和副本", duplicated && leftTab.model.lastTransferOutcome == nil
               && (try? Data(contentsOf: incoming)) == moveBytes && (try? Data(contentsOf: moved)) == moveBytes)
+
+        // The preceding Option-drop left matching names in both panes. A normal
+        // drop must now ask before moving, and Stop must leave both files intact.
+        let stop = L("drop.conflict.stop", "停止")
+        let choices = Set([stop, L("drop.conflict.keepBoth", "保留两者"), L("drop.conflict.replace", "替换")])
+        var sawChoices = false
+        let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                guard let modal = NSApp.modalWindow, let root = modal.contentView else { return }
+                func buttons(_ view: NSView) -> [NSButton] {
+                    if let button = view as? NSButton { return [button] }
+                    return view.subviews.flatMap(buttons)
+                }
+                let actions = buttons(root)
+                sawChoices = choices.isSubset(of: actions.map(\.title))
+                timer.invalidate()
+                if let button = actions.first(where: { $0.title == stop }) { button.performClick(nil) }
+                else { NSApp.abortModal() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        copyIntent.optionCopy = false
+        leftTab.model.dropFiles([incoming], from: left, to: left, intent: copyIntent)
+        let stopped = await waitFor { leftTab.model.lastTransferOutcome?.cancelled == true }
+        check("同名拖拽提供三个选项，停止后保留两边原件", sawChoices && stopped
+              && (try? Data(contentsOf: incoming)) == moveBytes && (try? Data(contentsOf: moved)) == moveBytes)
+
     }
 
 /// Exercise selection, preview, submission and results using actual window mouse events.

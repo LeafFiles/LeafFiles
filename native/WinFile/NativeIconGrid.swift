@@ -213,6 +213,7 @@ struct NativeIconGrid: NSViewRepresentable {
                   event.clickCount == 1,
                   let root = window.contentView,
                   let hit = root.hitTest(root.convert(event.locationInWindow, from: nil)),
+                  !(hit is NSTextField), !(hit is NSTextView),
                   hit.enclosingScrollView === scroll else { return event }
             window.makeFirstResponder(scroll)
             keyboardFocusID = nil

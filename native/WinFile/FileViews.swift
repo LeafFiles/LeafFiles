@@ -188,6 +188,9 @@ struct FileTableView: View {
                     }
                     Spacer(minLength: 0)
                 }
+                .overlay {
+                    RenameAnchor(model: model, item: item).padding(.leading, CGFloat(iconSize) + 6)
+                }
                 .leafHelp(item.url.path)
                 .modifier(FileFolderDrop(item: item, model: model, directory: model.currentDirectory, hover: $dropHover))
             }
@@ -660,7 +663,7 @@ struct FileIconGridView: View {
     }
 
     private func tile(for item: FileItem) -> some View {
-        FileTile(style: sizedStyle, item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id), folderCovers: model.showsFolderCovers && !model.isSearching && !model.isCategoryView)
+        FileTile(model: model, style: sizedStyle, item: item, selected: model.selectedIDs.contains(item.id), isCut: model.cutItemIDs.contains(item.id), folderCovers: model.showsFolderCovers && !model.isSearching && !model.isCategoryView)
             // 图标视图没有 NSTableView，双击通过标记交给窗口级鼠标监听处理
             .background(
                 FileTileMarker(item: item) {
@@ -954,7 +957,7 @@ struct FileItemContextMenu: View {
                 .disabled(!model.canMutateFiles)
         }
         Button(WLocalizedString("action.rename", comment: "重命名…")) {
-            if let target = targets.first { dialog = .rename(target) }
+            if let target = targets.first, !InlineRenameHost.begin(target, in: model) { dialog = .rename(target) }
         }
         .disabled(selectedCount != 1)
         Button(model.deleteActionTitle, role: .destructive) {
@@ -973,6 +976,7 @@ struct FileItemContextMenu: View {
 }
 
 struct FileTile: View {
+    let model: BrowserModel
     let style: IconGridStyle
     @ObservedObject private var localization = Localization.shared
     let item: FileItem
@@ -982,7 +986,7 @@ struct FileTile: View {
     @ObservedObject private var defaultApps = DefaultAppService.shared
 
     var body: some View {
-        NativeFileTile(style: style, item: item, selected: selected, badge: badge, isCut: isCut, folderCovers: folderCovers)
+        NativeFileTile(model: model, style: style, item: item, selected: selected, badge: badge, isCut: isCut, folderCovers: folderCovers)
         .frame(maxWidth: .infinity, minHeight: style.pitch - 10, maxHeight: style.pitch - 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

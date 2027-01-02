@@ -578,7 +578,6 @@ extension Notification.Name {
     static let winFileSearch = Notification.Name("WinFileSearch")
     static let winFileEditPath = Notification.Name("WinFileEditPath")
     static let winFileOpenFolder = Notification.Name("WinFileOpenFolder")
-    static let winFileNewFolder = Notification.Name("WinFileNewFolder")
     static let winFileShowHelp = Notification.Name("WinFileShowHelp")
     static let winFileGetInfo = Notification.Name("WinFileGetInfo")
     static let winFileNewTab = Notification.Name("WinFileNewTab")

@@ -419,6 +419,21 @@ struct FileItem: Identifiable, Hashable {
 
     var isContainer: Bool { isDirectory || isBundle }
 
+    private var renameExtension: String { isDirectory ? "" : (name as NSString).pathExtension }
+
+    var renameSelection: NSRange {
+        let stem = renameExtension.isEmpty ? name : (name as NSString).deletingPathExtension
+        return NSRange(location: 0, length: stem.utf16.count)
+    }
+
+    /// Replacing all text in the editor should be as safe as typing over the selected stem.
+    func renameTarget(_ input: String) throws -> String {
+        let value = try FSEngine.checkedName(input)
+        guard !renameExtension.isEmpty, (value as NSString).pathExtension.isEmpty,
+              !value.hasSuffix(".") else { return value }
+        return value + "." + renameExtension
+    }
+
     /// 是否应显示缩略图（图片、视频、PDF）。
     ///
     /// 说明：三者的封面都由 QuickLook 生成 ——

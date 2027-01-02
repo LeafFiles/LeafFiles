@@ -152,6 +152,11 @@
 "attr.bundleID" = "Bundle ID";
 
 "dialog.rename.title" = "Rename";
+"drop.conflict.title" = "“%@” already exists in the destination.";
+"drop.conflict.detail" = "Replacing it will move the existing item in “%@” and all its contents to the Trash.";
+"drop.conflict.keepBoth" = "Keep Both";
+"drop.conflict.stop" = "Stop";
+"drop.conflict.replace" = "Replace";
 "dialog.rename.hint" = "The extension is preserved.";
 "dialog.newFolder.title" = "New Folder";
 "dialog.newFile.title" = "New Text File";

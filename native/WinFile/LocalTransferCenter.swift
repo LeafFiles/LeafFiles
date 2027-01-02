@@ -8,6 +8,7 @@ struct LocalFileTransfer {
     var shelf: [FileShelfEntry]?
     var clipboardGeneration: Int?
     var shelfDestination: WorkflowDirectory?
+    var resolveMoveConflict: FileTransferService.MoveConflictResolver?
 
     func run(token: ScanCancellation, progress: @escaping (FileTransferProgress) -> Void) -> FileTransferOutcome {
         var items: [FileItem] = [], missing: [URL] = []
@@ -17,7 +18,8 @@ struct LocalFileTransfer {
             else { missing.append(url) }
         }
         let references = shelf.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
-        var result = FileTransferService.transfer(items, to: destination, mode: mode, token: token, shelfDestination: shelfDestination, checkSource: { file in
+        var result = FileTransferService.transfer(items, to: destination, mode: mode, token: token,
+            shelfDestination: shelfDestination, resolveMoveConflict: resolveMoveConflict, checkSource: { file in
             guard let references else { return true }
             return references[file.url.standardizedFileURL.path]?.isCurrent == true
         }, onProgress: progress)

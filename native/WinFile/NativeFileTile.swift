@@ -4,6 +4,7 @@ import SwiftUI
 /// Fixed-layout display surface. SwiftUI keeps the existing gestures, drag
 /// sources and shared menus, without measuring text/icon stacks while scrolling.
 struct NativeFileTile: NSViewRepresentable {
+    let model: BrowserModel
     let style: IconGridStyle
     let item: FileItem
     let selected: Bool
@@ -12,6 +13,7 @@ struct NativeFileTile: NSViewRepresentable {
     var folderCovers = false
     func makeNSView(context: Context) -> NativeFileTileView { NativeFileTileView(frame: .zero, style: style) }
     func updateNSView(_ view: NativeFileTileView, context: Context) {
+        view.renameHost.configure(model: model, id: item.id)
         view.configure(item: item, selected: selected, badge: badge, isCut: isCut, folderCovers: folderCovers,
                        emphasized: context.environment.controlActiveState != .inactive,
                        increasedContrast: context.environment.colorSchemeContrast == .increased,
@@ -45,6 +47,7 @@ final class NativeFileTileView: NSView {
     private let badge = NSImageView()
     private let name = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
+    let renameHost = InlineRenameHost()
     private var item: FileItem?
     private var selected = false
     private var emphasized = true
@@ -60,7 +63,7 @@ final class NativeFileTileView: NSView {
     private var glyphSide: CGFloat { ((style.isCard ? 54 : 44) * style.density.scale).rounded() }
     override var isFlipped: Bool { true }
     // Gestures, context menus and drags belong to the surrounding SwiftUI tile.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { renameHost.hitTest(convert(point, from: superview)) }
 
     init(frame: NSRect, style: IconGridStyle = .icons) {
         self.style = style
@@ -90,7 +93,7 @@ final class NativeFileTileView: NSView {
             label.alignment = style.isCard ? .natural : .center
             label.isSelectable = false
         }
-        for child in [previewSurface, icon, badge, name, detail] { addSubview(child) }
+        for child in [previewSurface, icon, badge, name, detail, renameHost] { addSubview(child) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     deinit { imageTask?.cancel() }
@@ -187,6 +190,7 @@ final class NativeFileTileView: NSView {
         let textInset: CGFloat = style.isCard ? (10 * scale).rounded() : 6
         let textWidth = max(0, bounds.width - 2 * textInset)
         name.frame = NSRect(x: textInset, y: nameTop, width: textWidth, height: labelHeight)
+        renameHost.frame = name.frame
         detail.frame = NSRect(x: textInset, y: detailTop, width: textWidth, height: detailHeight)
         if !style.isCard {
             let side = glyphSide
