@@ -1,6 +1,6 @@
 {
   "已合入源码 · 尚未发布": "Merged into main · Not yet released",
-  "原位改名，拖拽遇到同名时自己选": "Rename in place and choose how to handle conflicts",
+  "原位改名与拖拽冲突处理": "Rename in place and choose how to handle conflicts",
   "选中文件后按回车或 F2，直接在文件名处编辑。默认只选中扩展名前的文字。即使全选后把「报告.pdf」改成「终稿」，也会保留为「终稿.pdf」。": "Select a file and press Return or F2 to edit its name in place. Only the part before the extension is selected. Even if you select all of “Report.pdf” and type “Final”, you’ll get “Final.pdf”.",
   "拖拽移动遇到同名项目时，选「保留两者」给新项目加序号，选「停止」保留已完成的移动，选「替换」将目标位置的原项目及其内容移到废纸篓。": "If you drag an item to move it and the name is taken, Keep Both adds a number to the incoming name. Stop leaves completed moves intact. Replace sends the existing item and its contents to the Trash.",
   "#23 · 查看反馈": "#23 · Read the feedback",
