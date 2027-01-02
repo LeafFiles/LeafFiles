@@ -557,6 +557,8 @@ h2 {
   margin-bottom: 14px;
 }
 .release-guide p + p { margin-top: 8px; }
+.release-changes { align-items: start; }
+.release-changes p + p { margin-top: 0; }
 .previous-release .toolbar-preview { max-width: 778px; }
 .release-guide p + h3 { margin-top: 18px; }
 .previous-release { margin-top: 14px; border-top: 1px solid var(--line); }
@@ -574,6 +576,7 @@ h2 {
 .previous-release[open] summary::before { transform: rotate(45deg); }
 @media (max-width: 900px) {
   .release-guide { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0; }
+  .release-changes { row-gap: 10px; }
 }
 .maintenance-note .maintenance-progress {
   margin-top: 12px;

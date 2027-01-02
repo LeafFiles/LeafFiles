@@ -105,6 +105,15 @@
         <p class="maintenance-progress">已安装 LeafFiles？打开屏幕顶部的 LeafFiles 菜单，选择「检查更新…」。首次安装可使用本页的终端命令。</p>
         <div class="maintenance-links"><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/releases/tag/v{{VERSION}}">查看 v{{VERSION}} 更新 <span aria-hidden="true">↗</span></a><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues">反馈问题 <span aria-hidden="true">↗</span></a></div>
       </aside>
+      <aside class="maintenance-note" id="issue-23" aria-labelledby="issue-23-title">
+        <p class="maintenance-label">已合入源码 · 尚未发布</p>
+        <h3 id="issue-23-title">原位改名，拖拽遇到同名时自己选</h3>
+        <div class="release-guide release-changes">
+          <p>选中文件后按回车或 F2，直接在文件名处编辑。默认只选中扩展名前的文字。即使全选后把「报告.pdf」改成「终稿」，也会保留为「终稿.pdf」。</p>
+          <p>拖拽移动遇到同名项目时，选「保留两者」给新项目加序号，选「停止」保留已完成的移动，选「替换」将目标位置的原项目及其内容移到废纸篓。</p>
+        </div>
+        <div class="maintenance-links"><a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/23">#23 · 查看反馈 <span aria-hidden="true">↗</span></a></div>
+      </aside>
       <div class="release-grid">
         <article class="release-card release-card-preview">
           <h3>在分屏间复制和移动</h3>
@@ -122,7 +131,7 @@
           <button class="screenshot-button release-preview" data-image="./assets/cards-300.png" data-caption="深色卡片视图中的行星图像与所选文件的详细信息" aria-label="放大查看深色卡片视图"><img src="./assets/cards-300.png" alt="深色卡片视图中的行星图像与所选文件的详细信息" loading="lazy"></button>
         </article>
       </div>
-      <p class="release-credit">感谢近期反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/22">@nailfaker</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/21">@tpxxn</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/20">@YGAS</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/19">@zoceany</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/18">@gongPing123456</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/10">@proxy-kyo</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">@Jhony-2026-1027</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">@yakerw</a></p>
+      <p class="release-credit">感谢近期反馈 · <a href="https://github.com/LeafFiles/LeafFiles/issues/22">@nailfaker</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/21">@tpxxn</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/23">@YGAS</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/19">@zoceany</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/18">@gongPing123456</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/10">@proxy-kyo</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/9">@Jhony-2026-1027</a> · <a href="https://github.com/LeafFiles/LeafFiles/issues/8">@yakerw</a></p>
     </section>
 
     <section class="features section-space wrap" id="features" aria-labelledby="features-title">
@@ -184,7 +193,8 @@
         </article>
         <article class="contributor-card" aria-labelledby="contributor-YGAS">
           <h3 id="contributor-YGAS"><a href="https://github.com/YGAS">@YGAS</a></h3>
-          <p>感谢提供分屏拖放截图，建议同卷移动、按住 Option 复制，也感谢早先提出恢复分屏布局。</p>
+          <p>感谢反馈改名时丢失扩展名的问题，并建议改进同名文件处理、分屏拖放和布局恢复。</p>
+          <a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/23">#23 · 原位改名与同名冲突 <span aria-hidden="true">↗</span></a>
           <a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/20">#20 · 分屏拖放与传输提示 <span aria-hidden="true">↗</span></a>
           <a class="text-link" href="https://github.com/LeafFiles/LeafFiles/issues/15">#15 · 重启后恢复分屏 <span aria-hidden="true">↗</span></a>
         </article>
